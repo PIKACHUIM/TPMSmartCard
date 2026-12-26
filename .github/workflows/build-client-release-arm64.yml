@@ -2,8 +2,8 @@ name: Build Client (Go arm64)
 
 # 原生 arm64 纯 Go 包：Windows 11 ARM64，绿色版 + Inno 安装包。
 # 与 x64 流水线共用同一批 Release，只靠文件名区分：
-#     TPMSmartCard-go-beta-win11-a64-green.zip / -setup.exe
-#     TPMSmartCard-go-v2.1-win11-a64-green.zip / -setup.exe
+#     TPMSmartCard-beta-winnt-arm64-green.zip / -setup.exe
+#     TPMSmartCard-v2.1-winnt-arm64-green.zip / -setup.exe
 #
 # 为什么是 win11 而不是 win10：
 #   · 原生 arm64 二进制在 windows-11-arm 上由 Go 交叉编译/原生构建产出；
@@ -151,9 +151,9 @@ jobs:
           "version4=$version4" >> $env:GITHUB_OUTPUT
 
           if ([string]::IsNullOrWhiteSpace($version)) {
-            "name=TPMSmartCard-go-beta-win11-a64" >> $env:GITHUB_OUTPUT
+            "name=TPMSmartCard-beta-winnt-arm64" >> $env:GITHUB_OUTPUT
           } else {
-            "name=TPMSmartCard-go-v$version-win11-a64" >> $env:GITHUB_OUTPUT
+            "name=TPMSmartCard-v$version-winnt-arm64" >> $env:GITHUB_OUTPUT
           }
 
       - name: Build pure Go package (arm64)
@@ -271,17 +271,17 @@ jobs:
               draft_flag=""
               if [ "${DRAFT}" = "true" ]; then draft_flag="--draft"; fi
               gh release create "$TAG" --repo "$REPO" --target "$GITHUB_SHA" $draft_flag \
-                --title "V${VERSION} Release" \
+                --title "v${VERSION} Release" \
                 --notes "V${VERSION}：纯 Go 桌面程序（x64 / arm64）产物，按文件名区分。"
               echo "::warning title=Release 由本流水线创建::$TAG 通常应由 Build Client Release 创建；若之后还要用它发布 x64 产物，那条线会因「Release 已存在」中止，需要先 gh release delete $TAG"
             else
               gh release create "$TAG" --repo "$REPO" --prerelease --target "$GITHUB_SHA" \
-                --title "Beta Build #${{ github.run_number }}" \
+                --title "Beta Release" \
                 --notes "自动构建的 Beta 测试版（每次推送到 main 覆盖更新），含纯 Go 桌面程序 x64 / arm64 产物，按文件名区分。arm64 产物暂未签名。"
             fi
           fi
 
-          # 文件名带 -win11-a64-，与其它架构的资产互不覆盖
+          # 文件名带 -winnt-arm64-，与其它架构的资产互不覆盖
           for attempt in 1 2 3; do
             if gh release upload "$TAG" dist/* --repo "$REPO" --clobber; then
               echo "已把 $PACKAGE 与 $SETUP 上传到 $TAG"

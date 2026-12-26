@@ -182,12 +182,13 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "version4=$version4" >> $env:GITHUB_OUTPUT
 
-          # 产物基础名：TPMSmartCard-go-<通道>-<系统>-<架构>
+          # 产物基础名：TPMSmartCard-<通道>-winnt-x64
+          # 通道为 v<版本>（正式版）或 beta（滚动预发布）
           # 基础名之后由具体产物补后缀：绿色版 -green.zip、安装包 -setup.exe
           if ([string]::IsNullOrWhiteSpace($version)) {
-            "name=TPMSmartCard-go-beta-win10-x64" >> $env:GITHUB_OUTPUT
+            "name=TPMSmartCard-beta-winnt-x64" >> $env:GITHUB_OUTPUT
           } else {
-            "name=TPMSmartCard-go-v$version-win10-x64" >> $env:GITHUB_OUTPUT
+            "name=TPMSmartCard-v$version-winnt-x64" >> $env:GITHUB_OUTPUT
           }
 
       # ---- Certum 云签名环境（移植自参考项目 OpenListTeam/OpenList-Desktop）----
@@ -395,7 +396,7 @@ jobs:
           set -euo pipefail
           REPO="$GITHUB_REPOSITORY"
           TAG="beta"
-          TITLE="Beta Build #${{ github.run_number }}"
+          TITLE="Beta Release"
 
           cat > notes.md <<EOF
           自动构建的 Beta 测试版（纯 Go 桌面程序），每次推送到 \`main\` 分支都会覆盖更新。
@@ -459,7 +460,7 @@ jobs:
 
           gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "V${VERSION} Release" \
+            --title "v${VERSION} Release" \
             --target "$GITHUB_SHA" \
             --notes-file notes.md \
             $draft_flag

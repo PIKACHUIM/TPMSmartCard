@@ -70,7 +70,7 @@ go mod download
 | 方式 | 命令 | 产物 |
 |---|---|---|
 | **纯 Go（唯一打包入口）** | `cd desktop` 后 `go run package.go -out ../build/package/win-x64`（arm64 用 `../build/package/win-arm64`，可选 `-arch amd64\|arm64`） | `build/package/win-x64/` 或 `build/package/win-arm64/`（输出目录必须不存在）；设置 `TPMSMART_VERSION` 注入版本 |
-| 安装包 | `Builds/Build-Installer.ps1`（内部调 `iscc install.iss`，需要 Inno Setup 6.5+） | `dist\<PackageName>-setup.exe`，默认 `TPMSmartCard-go-v<版本>-win10-x64-setup.exe`（如 `TPMSmartCard-go-v2.0-win10-x64-setup.exe`） |
+| 安装包 | `Builds/Build-Installer.ps1`（内部调 `iscc install.iss`，需要 Inno Setup 6.5+） | `dist\<PackageName>-setup.exe`，默认 `TPMSmartCard-v<版本>-winnt-x64-setup.exe`（如 `TPMSmartCard-v2.0-winnt-x64-setup.exe`） |
 | 签名 | `Builds/Sign-Windows.ps1` + `CertumSigning.ps1` | signtool + Certum 云签名，TSA `time.certum.pl`；未配置证书时优雅跳过，`TPMSMART_SIGN_REQUIRED=1` 时失败 |
 
 * **纯 Go 打包细节**：
@@ -80,7 +80,7 @@ go mod download
   * 产物：根目录 `SmartCardAPP.exe`；`resources/` 下含 `Config/`（locales、myfont、iconer、`desktop.json`、`global.json`、`tsb.reg`、`cacert` 等全量）、`OpenSC/`、按架构的 `Import/`（含 `TPMImport.exe`）、x64 的 `Fido/`（`fido-go.exe` + `usbip/`，不含 `src/`）与 x64 的 `SSHCardAgent.exe`（存在时）；`licenses/` 下含 `LICENSE`、`nsgo-LICENSE.txt`、`nsgo-NOTICE.txt`、`lucide-LICENSE.txt`；
   * arm64 包省略 `resources/SSHCardAgent.exe` 与 `resources/Fido/` 运行期；产物为纯 Go 单进程程序，不依赖 Python。
 * **版本号规则**：始终两段数字 `X.Y`，Git 标签带 `v`（如 `v2.1`）；安装包内部四段版本由 `install.iss` 的 `TPMSMART_VERSION4` 或默认补 `.0.0` 得到（如 `2.1.0.0`）。
-* **安装包环境变量**（`install.iss`）：`TPMSMART_VERSION`（默认 `2.0`）、`TPMSMART_VERSION4`、`TPMSMART_PACKAGENAME`（默认 `TPMSmartCard-go-v<版本>-win10-x64`，如 `TPMSmartCard-go-v2.0-win10-x64`）、`TPMSMART_BUILDDIR`（默认 `build\package\win-x64`）、`TPMSMART_ARCH`（`x64` / `arm64`）。
+* **安装包环境变量**（`install.iss`）：`TPMSMART_VERSION`（默认 `2.0`）、`TPMSMART_VERSION4`、`TPMSMART_PACKAGENAME`（默认 `TPMSmartCard-v<版本>-winnt-x64`，如 `TPMSmartCard-v2.0-winnt-x64`）、`TPMSMART_BUILDDIR`（默认 `build\package\win-x64`）、`TPMSMART_ARCH`（`x64` / `arm64`）。
 * **CI 工作流**：
 
   | 工作流 | 触发 | 产物 |

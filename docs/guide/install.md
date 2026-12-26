@@ -6,8 +6,8 @@
 ## 方式一：安装包（推荐）
 
 1. 打开 [Releases](https://github.com/PIKACHUIM/TPMSmartCard/releases)，按架构下载对应的安装包：
-   `TPMSmartCard-go-*-win10-x64-setup.exe`（x64）或 `TPMSmartCard-go-*-win11-a64-setup.exe`（arm64；
-   `*` 为 `beta` 或 `v<版本号>`，如 `v2.1`；正式版与滚动 beta 预发布都在同一页面）；
+   `TPMSmartCard-<通道>-winnt-x64-setup.exe`（x64）或 `TPMSmartCard-<通道>-winnt-arm64-setup.exe`（arm64；
+   `<通道>` 为 `beta` 或 `v<版本号>`，如 `v2.0`；正式版与滚动 beta 预发布都在同一页面）；
 2. 双击运行 —— 安装器**需要管理员权限**（写入 `Program Files`、注册 `.tsb` 文件关联）；
    进程版本信息与产品名见下表；
 3. 在向导里选择**安装位置、开始菜单组、附加任务**：
@@ -27,7 +27,7 @@
 5. 后续启动：**建议以管理员身份运行**（建卡 / 删卡 / 写系统目录等操作需要管理员权限）。主程序以 `asInvoker` 清单启动，敏感操作会在程序内检查权限并提示，不会在每次双击时强制弹 UAC。
 
 > 静默安装（批量部署）：Inno Setup 标准参数可用，例如
-> `TPMSmartCard-go-v2.1-win10-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Tools\TPMSmartCard" /LOG="%TEMP%\tpmvsc-install.log"`。
+> `TPMSmartCard-v2.0-winnt-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Tools\TPMSmartCard" /LOG="%TEMP%\tpmvsc-install.log"`。
 > 组件选择请以 Inno Setup 官方参数（`/COMPONENTS`）与实际安装包为准。
 
 ### 安装器细节（便于排查）
@@ -40,7 +40,7 @@
 
 ## 方式二：绿色版 zip
 
-CI 同时产出绿色版 zip（x64：`TPMSmartCard-go-*-win10-x64-green.zip`；arm64：`TPMSmartCard-go-*-win11-a64-green.zip`），适合不想安装的场景：
+CI 同时产出绿色版 zip（x64：`TPMSmartCard-<通道>-winnt-x64-green.zip`；arm64：`TPMSmartCard-<通道>-winnt-arm64-green.zip`），适合不想安装的场景：
 
 1. 解压到一个**你有写权限**的目录（不要放在受保护目录，否则日志与缓存写不进去）；
 2. **以管理员身份运行** `SmartCardAPP.exe`；

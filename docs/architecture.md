@@ -152,7 +152,7 @@ Go 桌面代码位于 `desktop/`：
   纯 Go 单进程产物，不依赖 Python。arm64 包省略 `resources/SSHCardAgent.exe` 与 `resources/Fido/`。
 
 * **安装包**：`install.iss`（Inno Setup 6.5+，`MinVersion=10.0.15063`），由 `Builds/Build-Installer.ps1` 编译；
-  产物默认 `dist\TPMSmartCard-go-v<版本>-win10-x64-setup.exe`（如 `TPMSmartCard-go-v2.0-win10-x64-setup.exe`；arm64 通过 `TPMSMART_ARCH=arm64` 切换）。
+  产物默认 `dist\TPMSmartCard-v<版本>-winnt-x64-setup.exe`（如 `TPMSmartCard-v2.0-winnt-x64-setup.exe`；arm64 通过 `TPMSMART_ARCH=arm64` 切换）。
 * **签名**：`Builds/Sign-Windows.ps1` + `CertumSigning.ps1`（signtool + Certum 云签名，TSA `time.certum.pl`）；
   未配置证书时优雅跳过，`TPMSMART_SIGN_REQUIRED=1` 时失败。
 * **CI**：
