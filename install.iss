@@ -8,7 +8,7 @@
 ;    TPMSMART_VERSION      显示版本号（两段版本号），如 2.0 / 2.1（默认 2.0）
 ;    TPMSMART_VERSION4     写入安装包版本资源的 4 段版本号，如 2.0.0.0（默认按 AppVersion 补 .0.0）
 ;    TPMSMART_PACKAGENAME  产物基础名 = TPMSmartCard-go-<通道>-<系统>-<架构>
-;                          （默认 TPMSmartCard-go-local-win10-x64；安装包名在此基础上拼 -setup）
+;                          （默认 TPMSmartCard-go-v<版本>-win10-x64，如 TPMSmartCard-go-v2.0-win10-x64；安装包名在此基础上拼 -setup）
 ;    TPMSMART_BUILDDIR     纯 Go 打包产物目录（由 desktop/package.go 生成，默认 build\package\win-x64；
 ;                          arm64 为 build\package\win-arm64）
 ;
@@ -71,7 +71,7 @@
 ; ---- 产物名（基础名，安装包最终叫 <PackageName>-setup.exe）-----------------
 #define PackageName GetEnv("TPMSMART_PACKAGENAME")
 #if Len(PackageName) == 0
-  #define PackageName "TPMSmartCard-go-local-win10-x64"
+  #define PackageName "TPMSmartCard-go-v" + AppVersion + "-win10-x64"
 #endif
 
 ; ---- 纯 Go 打包输出目录 ---------------------------------------------------

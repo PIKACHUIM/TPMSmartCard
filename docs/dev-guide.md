@@ -34,7 +34,7 @@
 | 方式 | 命令 | 产物 |
 |---|---|---|
 | **纯 Go（唯一打包入口）** | `cd desktop` 后 `go run package.go -out ../build/package/win-x64`（arm64 用 `../build/package/win-arm64`，可选 `-arch amd64\|arm64`） | 纯 Go 目录包；输出目录必须不存在；设置 `TPMSMART_VERSION` 注入两段版本号 |
-| 安装包 | `Builds/Build-Installer.ps1`（内部调 `iscc install.iss`，需要 Inno Setup 6.5+） | `dist\<PackageName>-setup.exe`，默认 `TPMSmartCard-go-local-win10-x64-setup.exe` |
+| 安装包 | `Builds/Build-Installer.ps1`（内部调 `iscc install.iss`，需要 Inno Setup 6.5+） | `dist\<PackageName>-setup.exe`，默认 `TPMSmartCard-go-v<版本>-win10-x64-setup.exe`（如 `TPMSmartCard-go-v2.0-win10-x64-setup.exe`） |
 | 签名 | `Builds/Sign-Windows.ps1` + `CertumSigning.ps1` | signtool + Certum 云签名，TSA `http://time.certum.pl`；未配置证书时优雅跳过，`TPMSMART_SIGN_REQUIRED=1` 时失败 |
 
 **产物内容**（`desktop/package.go` 当前实际逻辑）：
@@ -51,7 +51,7 @@ CI 在绿色版 zip 中会额外写入 `BUILD_INFO.txt`。arm64 包省略 `resou
 
 版本号规则：始终两段数字 `X.Y`，Git 标签带 `v`（如 `v2.1`）；`desktop/package.go` 拒绝三段版本号（如 `1.2.3`）；`install.iss` 的 `TPMSMART_VERSION4` 默认由 `X.Y` 补 `.0.0` 得到四段版本（如 `2.1.0.0`）。
 
-安装器相关环境变量：`TPMSMART_VERSION`（默认 `2.0`）、`TPMSMART_VERSION4`、`TPMSMART_PACKAGENAME`（默认 `TPMSmartCard-go-local-win10-x64`）、`TPMSMART_BUILDDIR`（默认 `build\package\win-x64`）、`TPMSMART_ARCH`（`x64` / `arm64`）。
+安装器相关环境变量：`TPMSMART_VERSION`（默认 `2.0`）、`TPMSMART_VERSION4`、`TPMSMART_PACKAGENAME`（默认 `TPMSmartCard-go-v<版本>-win10-x64`，如 `TPMSmartCard-go-v2.0-win10-x64`）、`TPMSMART_BUILDDIR`（默认 `build\package\win-x64`）、`TPMSMART_ARCH`（`x64` / `arm64`）。
 
 ## 4. CI
 
