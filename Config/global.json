@@ -101,10 +101,10 @@
       " 项目地址：github.com/PIKACHUIM/TPMSmartCard\n",
       "============================================\n"
     ],
-    "msg_tpm_check_text": "TPM状态",
+    "msg_tpm_check_text": "TPM 状态",
     "msg_tpm_check_done": "您的设备已启用TPM，详细信息：\n%s",
     "msg_tpm_check_fail": "您的设备未启用TPM，详细信息：\n%s",
-    "msg_tpm_check_none": "未能获取到TPM状态，详细信息：\n%s",
+    "msg_tpm_check_none": "未能获取到TPM 状态，详细信息：\n%s",
     "msg_need_admin": "创建/删除 TPM 虚拟智能卡需要管理员权限，请以管理员身份重新运行本程序。",
     "msg_pass_length_l1": "原密码至少为 8位",
     "msg_pass_length_l2": "新密码至少为 8位",

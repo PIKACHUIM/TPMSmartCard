@@ -1,6 +1,6 @@
 # 智能卡管理
 
-主界面没有 Tab，而是按功能分组的几个区域（分组框来自 `Config/frames.json`）：
+主界面没有 Tab，而是按功能分组的几个区域（分组框来自 `resources/Config/frames.json`）：
 
 | 区域 | 作用 |
 |---|---|
@@ -67,7 +67,7 @@
 
 ::: warning PUK 的一个已知不一致
 界面校验 PUK 为 **16 位**数字，而后端在拼 `tpmvscmgr` 命令时，只在 PUK 长度为 **8 位**时才会带上
-`/PUK` 参数（`Module/TPMSmartCard.py:76`，对应界面校验见 `SmartCardAPP.py:1458`）。
+`/PUK` 参数（`desktop/internal/backend/cardops_windows.go` 的 `createVirtualCard`）。
 如果你需要 PUK 来「重置卡PIN」，请以实际建卡结果为准；该不一致已在源码中定位，
 欢迎到 [Issues](https://github.com/PIKACHUIM/TPMSmartCard/issues) 反馈设备与版本信息。
 :::

@@ -6,8 +6,8 @@
 ## 方式一：安装包（推荐）
 
 1. 打开 [Releases](https://github.com/PIKACHUIM/TPMSmartCard/releases)，按架构下载对应的安装包：
-   `TPMSmartCard-win64-setup.exe`（x64）、x86 或 arm64 版本（文件名里带架构标识；正式版与
-   滚动 beta 预发布都在同一页面）；
+   `TPMSmartCard-go-*-win10-x64-setup.exe`（x64）或 `TPMSmartCard-go-*-win11-a64-setup.exe`（arm64；
+   `*` 为 `beta` 或 `v<版本号>`，如 `v2.1`；正式版与滚动 beta 预发布都在同一页面）；
 2. 双击运行 —— 安装器**需要管理员权限**（写入 `Program Files`、注册 `.tsb` 文件关联）；
    进程版本信息与产品名见下表；
 3. 在向导里选择**安装位置、开始菜单组、附加任务**：
@@ -17,50 +17,48 @@
    | 安装目录 | `C:\Program Files\TPM Virtual Smart Card Manager` | 显示名为「TPM VSC管理」 |
    | 桌面快捷方式 | 勾选 | |
    | 开始菜单 | 始终创建（含卸载入口） | |
-   | 组件：`OpenSC 智能卡中间件（推荐）` | **勾选** | 装系统级 OpenSC（`OpenSC-0.25.1_win64-Light.msi`），供其它软件使用 |
-   | 组件：`SSH 密钥代理（WinCryptSSHAgent）` | 不勾选 | 只有 SSH 登录场景需要；勾选后可额外创建代理快捷方式 |
-   | `Config\tsb.reg`（.tsb 文件关联） | 自动 | 双击备份包即可用本工具打开 |
-   | Visual C++ 运行库 | 按需 | 缺失时安装器会自动静默安装 |
+   | 组件：`OpenSC 智能卡中间件（推荐）` | **勾选** | 装系统级 OpenSC（`OpenSC-0.25.1_win64-Light.msi`），供其它软件使用；arm64 也使用这份 x64 MSI（靠 Windows 11 的 x64 仿真） |
+   | 组件：`SSH 密钥代理（WinCryptSSHAgent）` | 不勾选 | 仅 x64 包提供 `resources\SSHCardAgent.exe`；主程序已内置 SSH 代理，只有 Pageant 协议客户端等兼容场景需要 |
+   | 组件：`FIDO2 / 通行密钥支持（虚拟 USB 安全密钥）` | **勾选** | 仅 x64 包带 `resources\Fido\` 运行期；组件决定安装时是否立即安装虚拟 USB 总线驱动（失败可在程序「系统设置 → FIDO2」重试） |
+   | `resources\Config\tsb.reg`（.tsb 文件关联） | 自动 | 双击备份包即可用本工具打开 |
+   | Visual C++ 运行库 | 按需 | 缺失时安装器会自动静默安装（arm64 未随包携带时只提示不报错） |
 
 4. 安装完成后可勾选「运行 TPM VSC管理」；
-5. 后续启动：**从开始菜单启动时选择"以管理员身份运行"**，或尽量保持程序清单的提权行为
-   （程序自身已声明 `requireAdministrator`，正常双击即会弹 UAC）。
+5. 后续启动：**建议以管理员身份运行**（建卡 / 删卡 / 写系统目录等操作需要管理员权限）。主程序以 `asInvoker` 清单启动，敏感操作会在程序内检查权限并提示，不会在每次双击时强制弹 UAC。
 
 > 静默安装（批量部署）：Inno Setup 标准参数可用，例如
-> `TPMSmartCard-win64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Tools\TPMSmartCard" /LOG="%TEMP%\tpmvsc-install.log"`。
+> `TPMSmartCard-go-v2.1-win10-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Tools\TPMSmartCard" /LOG="%TEMP%\tpmvsc-install.log"`。
 > 组件选择请以 Inno Setup 官方参数（`/COMPONENTS`）与实际安装包为准。
 
 ### 安装器细节（便于排查）
 
 * 压缩使用 `lzma2/max` + solid 压缩，安装时解压较慢属正常现象；
-* 三个架构各自出包（`x86compatible` / `x64compatible` / `arm64`），arm64 会安装到 64 位模式；
-* 卸载时会删除自启计划任务（`TPMSmartCard`、`WinCryptSSHAgent`）并结束相关进程，
+* 两条架构线各自出包：`x64compatible` 与 `arm64`（arm64 装到 64 位模式；不再提供 x86 包），
+  安装器要求 **Windows 10 1703（Build 15063）及以上**；
+* 卸载时会删除自启计划任务（`TPMSmartCard`、`WinCryptSSHAgent`）并结束相关进程（含 `fido-go.exe`），
   不会动你的 `.tsb` 备份与 `%APPDATA%\TPMSmartCard` 下的设置和日志。
 
 ## 方式二：绿色版 zip
 
-CI 同时产出绿色版 zip（`TPMSmartCard-*-win64.zip` 之类），适合不想安装的场景：
+CI 同时产出绿色版 zip（x64：`TPMSmartCard-go-*-win10-x64-green.zip`；arm64：`TPMSmartCard-go-*-win11-a64-green.zip`），适合不想安装的场景：
 
 1. 解压到一个**你有写权限**的目录（不要放在受保护目录，否则日志与缓存写不进去）；
 2. **以管理员身份运行** `SmartCardAPP.exe`；
-3. 与安装版相比缺少：**系统级 OpenSC**（读卡仍可用，程序自带的 `OpenSC\` 目录够用）、
+3. 与安装版相比缺少：**系统级 OpenSC**（读卡仍可用，程序自带的 `resources\OpenSC\` 目录够用）、
    **`.tsb` 文件关联**（双击 `.tsb` 不会打开本工具，但可以在界面里手动选文件）、
    开始菜单与卸载入口。
 
 ## 方式三：源码运行
 
-适合开发与调试，详见 [开发方式](/guide/development)：
+适合开发与调试，详见 [开发方式](/guide/development)。当前桌面程序为纯 Go，需要 Go **1.27.5+**：
 
 ```powershell
-# 1. 重建 Python 3.13 虚拟环境（x86 / 低版本系统线用 -PythonVersion 3.10）
-powershell -File Builds\NewVenv-PY313.ps1
-
-# 2. 安装依赖
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-
-# 3. 运行（需要管理员权限）
-.\.venv\Scripts\python.exe SmartCardAPP.py
+# 在仓库根目录的 desktop 子目录运行（建议以管理员身份运行终端）
+cd desktop
+go run .
 ```
+
+> 本工具为纯 Go 单进程程序，不需要安装 Python 或任何 Python 依赖。
 
 ## 安装后的第一次启动
 
@@ -92,7 +90,7 @@ powershell -File Builds\NewVenv-PY313.ps1
 |---|---|
 | SmartScreen「Windows 已保护你的电脑」 | 未签名或签名不受信任；点「更多信息 → 仍要运行」。企业环境请让管理员核验哈希 |
 | OpenSC MSI 安装失败，报 `1625` / `0x80070659` | MSI 安装策略被限制；仓库自带排障脚本 `Fix-MsiPolicy.ps1` / `Fix-MsiPolicy.bat`，或安装时不勾选 OpenSC 组件 |
-| 提示需要管理员权限 | 安装器与主程序都要求管理员；请用管理员账户或右键「以管理员身份运行」 |
+| 提示需要管理员权限 | 安装器要求管理员；主程序以 `asInvoker` 启动，建卡 / 删卡 / 写系统目录等操作需要管理员权限，请以管理员身份运行 |
 | 装完打不开 / 闪退 | 先看 `%APPDATA%\TPMSmartCard\logs\`；也可从命令行运行 `SmartCardAPP.exe` 观察输出 |
 | 双击 `.tsb` 没反应 | 绿色版没有注册文件关联，在界面里手动选择备份文件即可 |
 

@@ -3,6 +3,10 @@
 > 本文讲**设计成什么样、为什么这样设计**；"踩过什么坑、怎么发现的"见
 > [`report-backup-restore.md`](report-backup-restore.md)，逐日证据见 `devlog-*`。
 > 卡片数据模型见 [`architecture.md`](architecture.md) §8。
+>
+> **实现语言说明**：文中出现的 `Module/TPMBackup.py`、`Module/DPAPI.py`、`ctypes` 等是早期 Python
+> 实现与验收阶段的记录（早期 Python 代码现已移除）；当前实现为纯 Go（`desktop/internal/backend/tsb_*.go`），
+> 数据格式、还原顺序与安全/设计决策保持不变。
 
 ## 1. 目标与不变量
 

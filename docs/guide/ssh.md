@@ -12,9 +12,9 @@ ssh 客户端 ──(签名请求)──▶ 内置 SSH 代理（本程序内，\
                          TPM 虚拟智能卡（私钥在 TPM 内，PIN 解锁）
 ```
 
-代理跑在**主程序进程内**（`Module/SSHAgent.py`），不再依赖随包的 `SSHCardAgent.exe`：
+代理跑在**主程序进程内**（Go 原生实现：`desktop/internal/backend/sshagent_windows.go`），不再依赖外挂的 `SSHCardAgent.exe`（x64 包仍附带它，供可选安装组件与 Pageant 协议客户端使用）：
 
-* **证书来源**：Windows「个人」证书存储里、私钥挂在智能卡提供程序上的证书；
+* **证书来源**：Windows「个人」证书存储里已启用注册的证书（默认包括虚拟智能卡证书，可在 SSH2 管理页显示系统证书）；
 * **签名**：`CryptAcquireCertificatePrivateKey` 取 CNG 句柄 → `NCryptSignHash`
   （RSA 走 PKCS#1，ECDSA 转成 SSH 的 `mpint r/s`），私钥始终不出卡；
 * **PIN**：由 Windows 自己的智能卡对话框提示，本程序不读取、不缓存 PIN；
@@ -107,7 +107,8 @@ Git 实际用的 ssh 能否连上」列出来，连不上时照最后一行的�
 
 写入本机 `authorized_keys` 的行带 `tpmsmartcard:` 注释前缀，反登记只删这些行，
 不会动你自己添加的条目。多张证书会一起被记住：启动时全部重新登记，退出时全部摘掉。
-代理本身也是把卡上**所有**带私钥的证书都报给客户端，所以 ssh/git 会自动挑服务端认可的那张。
+代理只向客户端报告已在 **SSH2 管理** 页面启用注册的证书；所有证书默认未启用，
+不会自动注册，需逐张打开开关（也可在该页打开“显示系统证书”管理非虚拟智能卡的证书）。
 
 > 如果换成别的服务器，用「复制公钥」把那一行贴到远端 `~/.ssh/authorized_keys` 即可：
 

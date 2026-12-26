@@ -6,7 +6,7 @@
 
 ## 1. 虚拟智能卡是 Windows 自带的能力
 
-Windows 8 起自带 TPM 虚拟智能卡（TPM Virtual Smart Card），它的实现链条是：
+Windows 自 Windows 8 起提供 TPM 虚拟智能卡（TPM Virtual Smart Card），本工具当前支持 Windows 10 1703+ x64 与 Windows 11 ARM64；它的实现链条是：
 
 ```
        应用（浏览器 / SSH / 签名工具）
@@ -91,14 +91,14 @@ DPAPI blob**，其主密钥保存在**源机**该账户的 DPAPI 存储里，由
 | 删除智能卡 | `tpmvscmgr destroy` | 会一并清除该卡在 TPM 内的持久密钥 |
 | 修改 PIN | `OpenSC\pkcs15-tool.exe --reader <卡序号> --change-pin --pin <旧> --new-pin <新>` | 通过 OpenSC 走 PC/SC |
 | 重置 PIN（忘记 PIN） | `OpenSC\pkcs15-tool.exe --reader <卡序号> --unblock-pin --puk <PUK> --new-pin <新>` | 需要 PUK |
-| 读卡 / 读证书 | 默认 OpenSC（`opensc-tool` / `pkcs15-tool`），可回退 `certutil` | 必须在**交互会话**执行 |
+| 读卡 / 读证书 | 使用随包 OpenSC（`opensc-tool` / `pkcs15-tool`） | 必须在**交互会话**执行；当前 Go 原生实现只走 OpenSC |
 | 导入 PFX（含私钥） | `certutil -csp "<CSP>" -p <密码> -importpfx <文件>` | 私钥交给卡上密钥容器，写证书到用户存储 |
-| 导入 CER / P7B | `Import\TPMImport.exe -user -b <文件> <密码>`（.NET 工具） | 只导入证书；要求卡上已有对应密钥 |
-| 生成 CSR | `certreq -new -f <inf> <csr>` | 先由界面生成 `.inf`（含算法、密钥用途等） |
-| 导入 CA 签发的证书 | `certreq -accept -machine <文件>` | 把签发结果与卡上密钥配对 |
+| 导入 P7B | `certreq -accept -machine <文件>` | 只导入证书；要求卡上已有对应密钥（`Import\TPMImport.exe` 仍随包分发） |
+| 生成 CSR / 自签名证书 | `certreq -new -f <inf> <csr\|cer>` | 先由界面生成 `.inf`（含算法、密钥用途等）；自签名模式写 `RequestType = Cert` 并生成 `.cer` |
+| 导入 CA 签发的证书 | `certreq -new -f <inf> <cer>` / `certreq -accept -machine <文件>` | 把签发结果与卡上密钥配对 |
 | 删除密钥 | `certutil -delkey -csp "Microsoft Base Smart Card Crypto Provider" "<密钥名>"` | 删除卡上密钥对象 |
 | 检测 TPM 状态 | `powershell Get-TPM` | 展示制造商、版本、就绪状态等 |
-| 备份 / 还原 | 自研 `Module/TPMBackup.py`：注册表导出 + `SetupDi` 注册设备节点 + PnP 属性读写 + DPAPI | 见 [备份与还原](/guide/backup) |
+| 备份 / 还原 | Go 原生实现（`desktop/internal/backend/tsb_*.go`）：注册表导出 + `SetupDi` 注册设备节点 + PnP 属性读写 + DPAPI | 见 [备份与还原](/guide/backup) |
 
 > 顺带解释两个"怪现象"：
 > 1. **建卡要几分钟**：`tpmvscmgr` 在 TPM 内创建密钥并生成卡片文件系统，本身较慢，
@@ -118,33 +118,32 @@ DPAPI blob**，其主密钥保存在**源机**该账户的 DPAPI 存储里，由
 
 | 维度 | 取值 |
 |---|---|
-| 语言 / 运行时 | Python **3.13**（x64 与 arm64 线）、**3.10**（x86 / 低版本系统线）、**3.14**（Nuitka 线） |
-| 界面 | Tkinter + ttkbootstrap，界面**纯代码构建**，布局与文案由 `Config/*.json` 驱动 |
-| 卡片操作 | `tpmvscmgr`（建卡 / 删卡 / 改 PIN）+ OpenSC（读卡与证书）+ 自研 PnP / SetupAPI 层 |
-| 备份还原 | 自研 `.tsb`（zip）打包；`Module/DPAPI.py` 负责 DPAPI 加解密与令牌借用 |
-| 云端下发接收端 | `SmartCardWEB.py`（Flask，默认 `0.0.0.0:1080`） |
-| 打包 | 两条流水线：**cx_Freeze**（正式包，Inno Setup 出安装器）与 **Nuitka**（standalone 目录） |
-| 多语言 | `Config/locales/*.json`，11 种语言 |
+| 语言 / 运行时 | **Go 1.27.5+** 纯 Go 桌面程序（`CGO_ENABLED=0`），单一进程；界面使用 **nsgo v0.7.0** |
+| 界面 | nsgo 原生 GUI，布局与文案由 `resources/Config/*.json`、`resources/Config/locales/*.json` 驱动 |
+| 卡片操作 | `tpmvscmgr` + OpenSC（随包）+ Go 原生 PnP / SetupAPI / DPAPI / 加密实现；证书流程使用 `certutil` / `certreq` |
+| 备份还原 | Go 原生 `.tsb`（zip）打包、还原与 DPAPI 令牌借用（`desktop/internal/backend/tsb_*.go`） |
+| 云端下发 | Go 原生云端导入（取件码 / 交换密钥，`desktop/internal/backend/cloud_windows.go`） |
+| 打包 | 唯一入口 `desktop/package.go`（输出 `build/package/win-x64`，arm64 为 `build/package/win-arm64`），Inno Setup 6.5+ 出安装器 |
+| 多语言 | `resources/Config/locales/*.json` + `resources/Config/desktop.json`，11 种语言 |
+| 平台 | Windows 10 1703+ x64 / Windows 11 ARM64（不支持 Win7/8/8.1 与 x86） |
 
-核心库在 `Module/` 中，界面与子程序都复用它：
+桌面版核心代码在 `desktop/` 中，界面与后端分层复用在同一个纯 Go 进程里：
 
 | 分层 | 模块 | 职责 |
 |---|---|---|
-| 基础设施 | `Paths.py`、`Version.py`、`I18n.py`、`AppConfigure.py`、`Theme.py`、`TrayIcon.py` | 路径解析、版本单一来源、多语言、配置驱动布局、主题与托盘 |
-| 智能卡与 TPM | `TPMSmartCard.py`、`SmartCardAPI.py`、`OpenSCDealer.py`、`CertutilDeal.py`、`Certificates.py`、`SmartCardObj.py` | `tpmvscmgr` 封装、读卡与证书读取门面、X.509 数据对象 |
-| 备份与还原 | `TPMBackup.py`、`DPAPI.py` | `.tsb` 打包 / 还原、设备节点重建、DPAPI 加解密与令牌借用 |
-| 云端下发 | `Cryptography.py` | 取件码规范化 + PBKDF2-SHA256 + AES-256-CBC |
-| 系统集成 | `AutoStart.py` | 开机自启（登录触发计划任务 + 注册表兜底） |
+| 界面 | `desktop/internal/ui`（nsgo） | 卡片、证书、FIDO、SSH2、设置与表单；配置驱动主题与文案 |
+| 原生后端 | `desktop/internal/backend` | OpenSC 扫描、`tpmvscmgr` / OpenSC 卡片操作、CSR / 自签名 / P7B / PFX、云端导入、TSB 备份还原、SSH 代理、FIDO2 完整 Go 实现（fido_cbor / clientpin / store / ctap / runtime / service / api 及接线）、设置与更新 |
+| 启动辅助 | `desktop/internal/startup` | 开机自启（计划任务 / Run 键）、OpenSC 安装与本地化 |
 
 ## 7. 数据落在哪里
 
 | 用途 | 路径 |
 |---|---|
-| 程序根目录 | 含 `Config` 子目录的那个目录（可用 `TPMSMART_HOME` 覆盖） |
+| 程序根目录 | 含 `Config` 子目录的那个目录（安装目录 / 绿色版目录） |
 | 用户设置 | `%APPDATA%\TPMSmartCard\settings.json` |
 | 备份 / 还原日志 | `%APPDATA%\TPMSmartCard\logs\<backup\|restore>-<时间戳>.log` |
 | `.tsb` 备份包 | 用户自选（默认名 `<卡片名>-<实例编号>.tsb`） |
-| Web 端证书缓存 | `<程序根>\Caches\PullCerts.pkl` |
+| FIDO2 运行期数据 | `%APPDATA%\TPMSmartCard\Fido\` |
 | 卡片数据（系统侧） | `%SystemRoot%\ServiceProfiles\LocalService\AppData\Local\Microsoft\Windows\SmartCard\Tpm\<store GUID>\` |
 
 ## 8. 工程上守住的两条纪律

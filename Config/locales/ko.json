@@ -368,5 +368,12 @@
   "msg_fido_delete_fail": "FIDO2 자격 증명 삭제 실패",
   "msg_fido_card_label": "FIDO2에 사용할 카드:",
   "msg_fido_card_auto": "자동(마지막 사용 / 첫 번째 카드)",
-  "msg_fido_runtime": "장치 프로그램:"
+  "msg_fido_runtime": "장치 프로그램:",
+  "csr_mode_title": "인증서 유형",
+  "csr_mode_csr": "인증서 서명 요청 (CSR)",
+  "csr_mode_self": "자체 서명 인증서",
+  "csr_mode_tip": "CSR은 CA에 제출하여 인증서를 발급받기 위한 것이며, 자체 서명 인증서는 로컬에서 생성되어 .cer 파일로 저장됩니다.",
+  "csr_save_csr": "CSR 파일 저장",
+  "csr_save_self": "자체 서명 인증서 생성 및 저장",
+  "msg_cloud_native": "내장 클라우드 가져오기 백엔드를 직접 호출합니다. 백엔드가 준비되지 않으면 실제 오류가 표시됩니다."
 }

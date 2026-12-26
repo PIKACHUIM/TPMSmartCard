@@ -6,7 +6,7 @@
 
 Windows 禁止在**终端服务（远程桌面）会话**里创建 / 删除虚拟智能卡，错误码就是 `0x800704d3`
 （`0x80070005` 是权限不足）。请到本机控制台操作，或用 `mstsc /admin` 连接到控制台会话。
-工具在提交前会主动检测并提示（`Module/TPMSmartCard.py` 的 `isRemoteSession()`）。
+工具在提交前会主动检测并提示（Go 后端 `desktop/internal/backend/cardops_windows.go` 的 `isRemoteSession()`）。
 
 ### Q：创建卡片为什么这么慢？
 

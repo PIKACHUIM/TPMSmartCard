@@ -16,7 +16,7 @@ _一款在 Windows 上建立與管理 TPM 虛擬智慧卡的圖形化工具_
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](../LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%208%2B-0078D6.svg)](#-系統需求)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-系統需求)
 
 🌐 [線上文件](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [架構說明](../docs/architecture.md) · 💾 [備份還原設計](../docs/design-backup-restore.md) · 🛠️ [疑難排解](../docs/troubleshooting.md) · 🔐 [安全模型](../docs/security.md)
 
@@ -42,7 +42,7 @@ _一款在 Windows 上建立與管理 TPM 虛擬智慧卡的圖形化工具_
 
 ### 情境與工具
 
-* **SSH2 登入**：搭配 WinCryptSSHAgent 使用卡上私鑰登入遠端伺服器
+* **SSH2 登入**：內建 SSH 代理（OpenSSH 具名管道）使用卡上私鑰登入遠端伺服器；x64 套件另附可選的 `resources/SSHCardAgent.exe`
 * **環境工具**：安裝 / 啟動 OpenSC 與 SSH 代理、檢視 TPM 狀態、匯出憑證與公鑰
 * **多語言介面**：11 種語言（简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Italiano / Português / Русский / Español）
 
@@ -61,7 +61,7 @@ _一款在 Windows 上建立與管理 TPM 虛擬智慧卡的圖形化工具_
 > 請到本機主控台操作，或用 `mstsc /admin` 連線到主控台工作階段。
 
 > [!TIP]
-> 讀卡所需的 [OpenSC](https://github.com/OpenSC/OpenSC/releases) 工具**已隨程式散布**（程式目錄的 `OpenSC` 資料夾），
+> 讀卡所需的 [OpenSC](https://github.com/OpenSC/OpenSC/releases) 工具**已隨程式散布**（程式目錄的 `resources/OpenSC` 資料夾），
 > 無需另外安裝；安裝程式中的系統級 OpenSC 元件是選用項目，僅供其它軟體使用（PKCS#11 用戶端、實體卡 minidriver 等）。
 
 ---
@@ -70,10 +70,12 @@ _一款在 Windows 上建立與管理 TPM 虛擬智慧卡的圖形化工具_
 
 | 項目 | 需求 |
 |---|---|
-| 系統 | Windows 8 x86 / x64 或更高（**需要管理員權限**） |
+| 系統 | **Windows 10 1703（Build 15063）以上 x64**；或 **Windows 11 ARM64**（原生 arm64 套件；**建立卡片等操作需要管理員權限**） |
 | 硬體 | TPM 1.2 / 2.0 或更高 |
 | 系統元件 | `tpmvscmgr`、`certutil`（系統內建） |
-| 隨包元件 | OpenSC 工具、WinCryptSSHAgent、`Import`（.NET 憑證匯入工具） |
+| 隨包元件 | `resources/` 內含 OpenSC 工具、`Import`（含 `TPMImport.exe` 的 .NET 憑證匯入工具）與 `Config`；SSH 代理已內建於主程式；x64 套件另附 `resources/SSHCardAgent.exe` 與 `resources/Fido/` 執行期（`fido-go.exe`、`usbip/`）；授權檔案位於 `licenses/` |
+
+> 不再支援 Windows 7 / 8 / 8.1 與 x86（32 位元），也不再提供 Python 凍結版或 `-compat` 相容套件。
 
 ---
 
@@ -81,33 +83,34 @@ _一款在 Windows 上建立與管理 TPM 虛擬智慧卡的圖形化工具_
 
 | 面向 | 取值 |
 |---|---|
-| 語言 / 執行環境 | Python **3.11** |
-| 介面 | Tkinter + ttkbootstrap（介面完全以程式碼建構，版面由 `Config/*.json` 驅動） |
-| 卡片操作 | `tpmvscmgr`（建立 / 刪除 / 變更 PIN）+ OpenSC（讀卡與憑證）+ 自研 PnP / SetupAPI 層 |
-| 備份還原 | 自研 `.tsb`（zip）封裝；`Module/DPAPI.py` 負責 DPAPI 加解密與權杖借用 |
-| 封裝 | 兩條流水線：**cx_Freeze**（正式包，Inno Setup 產生安裝程式）與 **Nuitka**（standalone 目錄） |
-| 多語言 | `Config/locales/*.json`，11 種語言 |
+| 語言 / 執行環境 | **Go 1.27.5+**，單一純 Go 桌面程式（`CGO_ENABLED=0`）；介面使用 **nsgo v0.7.0** |
+| 介面 | nsgo 原生 GUI（版面、主題與文案由 `resources/Config/*.json`、`resources/Config/locales/*.json` 驅動） |
+| 卡片操作 | `tpmvscmgr`（建立 / 刪除 / 變更 PIN）+ OpenSC（讀卡與憑證）+ Go 原生 PnP / SetupAPI / DPAPI / 加密實作 |
+| 備份還原 | Go 原生實作 `.tsb`（zip）封裝、還原與 DPAPI 加解密 / 權杖借用（`desktop/internal/backend/tsb_*.go`） |
+| 封裝 | 唯一入口 `desktop/package.go`（輸出 `build/package/win-x64`，arm64 為 `build/package/win-arm64`），Inno Setup 6.5+ 產生安裝程式 |
+| 多語言 | `resources/Config/locales/*.json` + `resources/Config/desktop.json`，11 種語言 |
+
+> 本倉庫為純 Go 單行程式實作，不依賴 Python：全部舊 Python 程式碼、測試、建置腳本與依賴清單均已移除，發布產物不包含 Python 執行期或任何 `*.py` 檔案。
 
 ---
 
 ## 🛠️ 開發建置
 
-```bash
-# 1. 準備 Python 3.11 環境（建議用倉庫自帶指令碼重建 venv）
-powershell -File Builds\NewVenv-PY313.ps1
+需求：Go **1.27.5+**（Windows）。封裝器要求輸出目錄**尚不存在**（重複建置前請先刪除舊目錄）。
 
-# 2. 安裝相依套件
-pip install -r requirements.txt
+```powershell
+# 1. 產生純 Go 套件（唯一封裝入口；在 desktop 目錄執行）
+cd desktop
+$env:TPMSMART_VERSION = "2.1"   # 可選：兩段版本號，如 2.1 / v2.1；省略預設 2.0
+go run package.go -out ../build/package/win-x64   # 可選：-arch amd64|arm64
+cd ..
 
-# 3. 直接從原始碼執行（需要管理員權限）
-python SmartCardAPP.py
-
-# 4. 封裝
-python BuildPackage.py build      # cx_Freeze：三個 exe + 隨包資源
-python BuildNuitka.py             # Nuitka：build/nuitka/TPMSmartCard/
+# 2. （可選）編譯 Inno Setup 安裝包（需要 Inno Setup 6.5+）
+powershell -File Builds\Build-Installer.ps1
 ```
 
-* 相依性自查：`python Builds/check_imports.py`
+產物內容：根目錄的 `SmartCardAPP.exe`；`resources/` 內含 `Config/`、`OpenSC/`、按架構的 `Import/`（含 `TPMImport.exe`）、x64 的 `Fido/`（`fido-go.exe` + `usbip/`，不含 `src/`）與 `SSHCardAgent.exe`；`licenses/` 內含 `LICENSE`、`nsgo-LICENSE.txt`、`nsgo-NOTICE.txt`、`lucide-LICENSE.txt`。arm64 套件省略 `SSHCardAgent.exe` 與 `Fido/` 執行期。
+
 * 完整開發說明（執行方式、封裝、簽章、CI、真機偵錯方法）：[開發與偵錯指南](../docs/dev-guide.md)
 * 程式結構與模組職責：[架構說明](../docs/architecture.md)
 

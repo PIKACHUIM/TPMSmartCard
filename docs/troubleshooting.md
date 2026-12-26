@@ -9,7 +9,7 @@
 1. **先拿日志**：`%APPDATA%\TPMSmartCard\logs\`，文件名 `backup-*.log` / `restore-*.log`。
    结论、逐条日志、现场诊断都在里面。
 2. **确认是管理员**：注册设备节点、写 `ProgramData`、借 SYSTEM 令牌做 DPAPI 都要求管理员；
-   工具清单已声明 `requireAdministrator`，若被降权运行会明确报错。
+   程序以 `asInvoker` 启动，敏感操作会在程序内检查权限，若被降权运行会明确报错提示。
 3. **读卡器 / 建卡 / 删卡相关的操作必须在交互会话（本地控制台）**：
    SSH、服务会话、RDP 会话里做这些事会被系统拒绝
    （`SCardListReaders` 返回 `ERROR_ACCESS_DENIED`，`tpmvscmgr` 返回 `0x800704d3` / `0x80070005`）。
@@ -19,8 +19,8 @@
 
 | 症状 | 最可能原因 | 处理 |
 |---|---|---|
-| 备份报 `OverflowError: int too long to convert` | 旧构建的 64 位句柄缺陷 | 升级到新版本 |
-| 备份报 `name 'SYSTEM_QUERY_LIMITED' is not defined` | 旧构建的常量缺陷 | 升级 |
+| 备份报 `OverflowError: int too long to convert` | 旧 Python 构建的 64 位句柄缺陷 | 升级到纯 Go 版本 |
+| 备份报 `name 'SYSTEM_QUERY_LIMITED' is not defined` | 旧 Python 构建的常量缺陷 | 升级到纯 Go 版本 |
 | 备份日志出现「已备份设备属性: N 项（其中厂商卡片身份 **0** 项）」+「警告: 没读到厂商卡片身份属性」 | 旧构建的 `fmtid` 比较缺陷（**假警告**，属性其实读到了） | 升级；新版本会显示真实项数（正常卡为 6 项） |
 | 备份日志「DPAPI 解密失败 … err=-2146893813 / err=5」 | 令牌借用失败（旧构建只扫 pid 1..399） | 升级；仍失败请把该行连同日志发回 |
 | 备份日志「警告: 读取设备属性失败」 | 设备属性读取异常（非"没有属性"） | 先确认卡片设备在设备管理器里正常，再把日志发回 |

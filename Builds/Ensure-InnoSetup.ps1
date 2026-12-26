@@ -1,4 +1,4 @@
-<#
+﻿<#
  Builds/Ensure-InnoSetup.ps1 —— 找到（必要时装好）能编译 install.iss 的 ISCC.exe
  ---------------------------------------------------------------------------
  install.iss 要求 Inno Setup 6.5 或更高：脚本是 UTF-8 无 BOM，用到 x64compatible，

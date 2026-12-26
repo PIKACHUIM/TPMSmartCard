@@ -367,5 +367,12 @@
   "msg_fido_delete_fail": "Löschen des FIDO2-Anmeldedatensatzes fehlgeschlagen",
   "msg_fido_card_label": "Für FIDO2 verwendete Karte:",
   "msg_fido_card_auto": "Automatisch (zuletzt verwendet / erste verfügbare)",
-  "msg_fido_runtime": "Geräteprogramm:"
+  "msg_fido_runtime": "Geräteprogramm:",
+  "csr_mode_title": "Zertifikatstyp",
+  "csr_mode_csr": "Zertifikatsignaturanforderung (CSR)",
+  "csr_mode_self": "Selbstsigniertes Zertifikat",
+  "csr_mode_tip": "Eine CSR wird bei einer CA zur Zertifikatsausstellung eingereicht; ein selbstsigniertes Zertifikat wird lokal erzeugt und als .cer-Datei gespeichert.",
+  "csr_save_csr": "CSR-Datei speichern",
+  "csr_save_self": "Selbstsigniertes Zertifikat erzeugen und speichern",
+  "msg_cloud_native": "Das integrierte Cloud-Import-Backend wird direkt aufgerufen; ist es noch nicht bereit, wird die tatsächliche Fehlermeldung angezeigt."
 }

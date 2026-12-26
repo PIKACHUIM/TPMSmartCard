@@ -367,5 +367,12 @@
   "msg_fido_delete_fail": "Failed to delete the FIDO2 credential",
   "msg_fido_card_label": "Card used for FIDO2:",
   "msg_fido_card_auto": "Automatic (last used / first available)",
-  "msg_fido_runtime": "Device program:"
+  "msg_fido_runtime": "Device program:",
+  "csr_mode_title": "Certificate type",
+  "csr_mode_csr": "Certificate Signing Request (CSR)",
+  "csr_mode_self": "Self-signed certificate",
+  "csr_mode_tip": "A CSR is submitted to a CA to issue a certificate; a self-signed certificate is generated locally and saved as a .cer file.",
+  "csr_save_csr": "Save CSR file",
+  "csr_save_self": "Generate and save self-signed certificate",
+  "msg_cloud_native": "Calls the built-in cloud import backend directly; if the backend is not ready, the actual error is shown."
 }

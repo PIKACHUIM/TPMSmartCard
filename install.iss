@@ -5,13 +5,12 @@
 ;  CI 编译：   .github/workflows/build-client-release.yml（自动设置下列环境变量）
 ;
 ;  可选环境变量（都有默认值，本地直接编译也能用）：
-;    TPMSMART_VERSION      显示版本号，如 1.7.0 / 1.7.2026.1012（默认 1.7.0）
-;    TPMSMART_VERSION4     写入 exe 版本资源的 4 段版本号，如 1.7.0.0（默认 1.7.0.0）
-;    TPMSMART_PACKAGENAME  产物基础名 = TPMSmartCard-<打包方式>-<通道>-<系统>-<架构>
-;                          （默认 TPMSmartCard-cxfree-local-win10-x64；安装包名在此基础上拼 -setup）
-;    TPMSMART_BUILDDIR     打包产物目录：cx_Freeze 的 build\exe.win-amd64-3.13
-;                          （x86 线是 exe.win32-3.10，arm64 线是 exe.win-arm64-3.13），
-;                          或 Nuitka 的 build\nuitka\TPMSmartCard
+;    TPMSMART_VERSION      显示版本号（两段版本号），如 2.0 / 2.1（默认 2.0）
+;    TPMSMART_VERSION4     写入安装包版本资源的 4 段版本号，如 2.0.0.0（默认按 AppVersion 补 .0.0）
+;    TPMSMART_PACKAGENAME  产物基础名 = TPMSmartCard-go-<通道>-<系统>-<架构>
+;                          （默认 TPMSmartCard-go-local-win10-x64；安装包名在此基础上拼 -setup）
+;    TPMSMART_BUILDDIR     纯 Go 打包产物目录（由 desktop/package.go 生成，默认 build\package\win-x64；
+;                          arm64 为 build\package\win-arm64）
 ;
 ;  语言：简体中文 + 英文。中文语言包使用随仓库分发的 ChineseSimplified.isl
 ;        （Inno Setup 官方翻译，维护者 Zhenghan Yang），英文用 Inno 自带的
@@ -19,22 +18,21 @@
 ;
 ;  权限：PrivilegesRequired=admin —— 安装包必须由管理员运行（写入 Program Files、
 ;        静默安装 OpenSC 的 MSI 都需要），双击时由 Windows 直接弹出 UAC 提权。
-;        主程序 SmartCardAPP.exe 自带 requireAdministrator 清单（建卡要管理员），
-;        因此安装完成后启动它还会再弹一次 UAC（对应 [Run] 条目必须带 shellexec）；
-;        SSH 密钥代理属于托盘程序，
-;        按原用户身份启动、不继承管理员权限。
+;        主程序 SmartCardAPP.exe 为 asInvoker 清单（建卡等操作在程序内检查管理员权限并提示）。
+;        SSH 密钥代理属于托盘程序，按原用户身份启动、不继承管理员权限。
 ;
 ;  组件（向导里可勾选，见 [Components]）：
 ;    · OpenSC（默认勾选，完整/自定义两种安装类型下都默认勾选）：静默安装随包分发的
-;      OpenSC-0.25.1_win64-Light.msi，并跳过它的开始菜单快捷方式（REMOVE=OpenSC_menu）。
-;      注意：**本程序读卡/建卡不依赖它** —— 读卡用的是随程序主体安装的 {app}\OpenSC
-;      工具目录（见 Module.OpenSCDealer 等），这个 MSI 是给「其它软件」用的（PKCS#11、
+;      OpenSC-0.25.1_win64-Light.msi（x64 与 arm64 通用，arm64 靠 Win11 的 x64 仿真），
+;      并跳过它的开始菜单快捷方式（REMOVE=OpenSC_menu）。
+;      注意：**本程序读卡/建卡不依赖它** —— 读卡用的是随程序主体安装的 {app}\resources\OpenSC
+;      工具目录（纯 Go 后端直接调用该目录下的 OpenSC 工具），这个 MSI 是给「其它软件」用的（PKCS#11、
 ;      物理卡的 minidriver/CNG 等）。所以程序里已去掉首次启动的安装提示，装不上
 ;      也只影响其它软件，不影响本程序功能；
 ;    · WinCryptSSHAgent（默认不勾选）：部署随包分发的 SSH 密钥代理
 ;      （SSHCardAgent.exe）。它的快捷方式不默认创建、安装后也不默认启动，
 ;      开机自启改由程序「系统设置 - 启动与托盘」管理；
-;    · Visual C++ 2015-2022 x64 运行库（随包分发）：缺少时始终静默安装。
+;    · Visual C++ 2015-2022 运行库（x64 或 arm64，随包分发）：缺少时始终静默安装。
 ;
 ;  安装完成后可勾选（都默认不勾）：访问项目主页（GitHub）；主程序默认勾选。
 ;
@@ -62,31 +60,28 @@
 ; ---- 版本号 ---------------------------------------------------------------
 #define AppVersion GetEnv("TPMSMART_VERSION")
 #if Len(AppVersion) == 0
-  #define AppVersion "1.7.0"
+  #define AppVersion "2.0"
 #endif
 
 #define Version4 GetEnv("TPMSMART_VERSION4")
 #if Len(Version4) == 0
-  #define Version4 "1.7.0.0"
+  #define Version4 AppVersion + ".0.0"
 #endif
 
 ; ---- 产物名（基础名，安装包最终叫 <PackageName>-setup.exe）-----------------
 #define PackageName GetEnv("TPMSMART_PACKAGENAME")
 #if Len(PackageName) == 0
-  #define PackageName "TPMSmartCard-cxfree-local-win10-x64"
+  #define PackageName "TPMSmartCard-go-local-win10-x64"
 #endif
 
-; ---- cx_Freeze 输出目录 ---------------------------------------------------
+; ---- 纯 Go 打包输出目录 ---------------------------------------------------
 #define BuildDir GetEnv("TPMSMART_BUILDDIR")
 #if Len(BuildDir) == 0
-  #define BuildDir "build\exe.win-amd64-3.13"
+  #define BuildDir "build\package\win-x64"
 #endif
 
 ; ---- 目标架构 -------------------------------------------------------------
-; x64（默认）/ x86 / arm64：
-;   · x86  ：ArchitecturesAllowed=x86compatible，并且**不写** ArchitecturesInstallIn64BitMode
-;            —— 安装器以 32 位模式运行，{autopf} 自动是 Program Files (x86)、注册表落在
-;            32 位视图，与本程序（32 位进程）看到的视图一致；
+; 仅发布 x64（默认）与 arm64；x86（32 位）安装包已取消：
 ;   · arm64：ArchitecturesAllowed/InstallIn64BitMode 都用 arm64 —— 装到
 ;            Program Files、写 64 位注册表视图，与原生 arm64 进程一致；
 ;   · x64  ：两者都用 x64compatible。
@@ -100,18 +95,12 @@
 ; Windows 11 ARM64 靠 x64 仿真安装/运行（Win10 ARM64 只有 x86 仿真，不适用）。
 #define OpenScMsi GetEnv("TPMSMART_OPENSC_MSI")
 #if Len(OpenScMsi) == 0
-  #if TargetArch == "x86"
-    #define OpenScMsi "OpenSC-0.25.1_win32-Light.msi"
-  #else
-    #define OpenScMsi "OpenSC-0.25.1_win64-Light.msi"
-  #endif
+  #define OpenScMsi "OpenSC-0.25.1_win64-Light.msi"
 #endif
 
 #define VcRedistExe GetEnv("TPMSMART_VCREDIST_EXE")
 #if Len(VcRedistExe) == 0
-  #if TargetArch == "x86"
-    #define VcRedistExe "VC_redist.x86.exe"
-  #elif TargetArch == "arm64"
+  #if TargetArch == "arm64"
     #define VcRedistExe "VC_redist.arm64.exe"
   #else
     #define VcRedistExe "VC_redist.x64.exe"
@@ -120,9 +109,7 @@
 
 #define VcRedistPath GetEnv("TPMSMART_VCREDIST_PATH")
 #if Len(VcRedistPath) == 0
-  #if TargetArch == "x86"
-    #define VcRedistPath "Setups\Visual C++ Redistributable for Visual Studio 2015-2022 x86\VC_redist.x86.exe"
-  #elif TargetArch == "arm64"
+  #if TargetArch == "arm64"
     #define VcRedistPath "Setups\Visual C++ Redistributable for Visual Studio 2015-2022 arm64\VC_redist.arm64.exe"
   #else
     #define VcRedistPath "Setups\Visual C++ Redistributable for Visual Studio 2015-2022 x64\VC_redist.x64.exe"
@@ -184,13 +171,10 @@ DisableWelcomePage=yes
 ; 默认安装类型 = Full：Inno 取 [Types] 第一个条目作为默认类型（Full 在首位），
 ; 安装 OpenSC / 写入 Program Files 都需要管理员
 PrivilegesRequired=admin
-; 需要 Windows 8.1 及以上（三条线都用官方仍支持 8.1 的 Python：
-; x64 与 arm64 用 Python 3.13 x64/arm64 —— 3.13 官方要求 8.1+；
-; x86 用 Python 3.10 x86 —— 低版本系统能用的最高版本）
-MinVersion=6.3
-#if TargetArch == "x86"
-ArchitecturesAllowed=x86compatible
-#elif TargetArch == "arm64"
+; 纯 Go 桌面程序使用 nsgo 原生界面与 Win10+ API
+MinVersion=10.0.15063
+; 已取消 x86（32 位）安装包，仅保留 x64 与 arm64 架构设置
+#if TargetArch == "arm64"
 ; 注意：Inno 里 arm64 的标识符就是 arm64（没有 arm64compatible 这种写法，实测会报 invalid）
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
@@ -247,7 +231,7 @@ english.StateFailed=installation failed (exit code %1)
 english.StateUnselected=not selected, skipped
 english.StateNoRedist=not bundled with this installer, skipped (install the Visual C++ runtime manually if the app fails to start)
 english.PrereqWarnTitle=Some dependencies were not installed
-english.PrereqWarnBody=Setup will continue. You can retry from the app's Settings page after installation, or run the installer manually (OpenSC is in the OpenSC folder of the app directory). Card reading and creation use the OpenSC tool folder bundled with the app, so the app works without it.
+english.PrereqWarnBody=Setup will continue. You can retry from the app's Settings page after installation, or run the installer manually (OpenSC is in the resources\OpenSC folder of the app directory). Card reading and creation use the OpenSC tool folder bundled with the app, so the app works without it.
 chinesesimplified.AppShortcut={#AppName}
 chinesesimplified.AgentShortcut=SSH 密钥代理
 chinesesimplified.GroupTasks=附加任务：
@@ -274,7 +258,7 @@ chinesesimplified.StateFailed=安装失败（退出码 %1）
 chinesesimplified.StateUnselected=未选择安装，跳过
 chinesesimplified.StateNoRedist=未随包分发，已跳过（如程序无法启动，请手动安装 VC++ 运行库）
 chinesesimplified.PrereqWarnTitle=部分依赖未能自动安装
-chinesesimplified.PrereqWarnBody=安装程序将继续。安装完成后可在程序「系统设置」中重试，或手动运行安装包（OpenSC 位于程序目录的 OpenSC 文件夹）。本程序读卡与建卡使用随包的 OpenSC 工具目录，不装它不影响本程序功能。
+chinesesimplified.PrereqWarnBody=安装程序将继续。安装完成后可在程序「系统设置」中重试，或手动运行安装包（OpenSC 位于程序目录的 resources\OpenSC 文件夹）。本程序读卡与建卡使用随包的 OpenSC 工具目录，不装它不影响本程序功能。
 
 [Types]
 ; 默认类型是第一个条目 Full（Inno 没有单独的 DefaultType 指令）；带 iscustom 的
@@ -305,18 +289,21 @@ Name: "fidodriver"; Description: "{cm:TaskFidoDriver}"; GroupDescription: "{cm:G
 Name: "autostart"; Description: "{cm:TaskAutoStart}"; GroupDescription: "{cm:GroupTasks}"
 
 [Files]
-; 程序主体（cx_Freeze 输出）；SSH 代理是可选项，单独作为一条目的（见下）
-Source: "{#BuildDir}\*"; Excludes: "SSHCardAgent.exe"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 程序主体（desktop/package.go 生成的纯 Go 包：SmartCardAPP.exe + resources/ + licenses/）
+Source: "{#BuildDir}\SmartCardAPP.exe"; DestDir: "{app}"; Flags: ignoreversion
+; 资源目录与许可目录整体随包复制（Config / OpenSC / Import / Fido 位于 resources 下）
+Source: "{#BuildDir}\resources\*"; Excludes: "SSHCardAgent.exe"; DestDir: "{app}\resources"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BuildDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; SSH 密钥代理：勾选「SSH 密钥代理」组件时才复制
-Source: "{#BuildDir}\SSHCardAgent.exe"; DestDir: "{app}"; Components: agent; Flags: ignoreversion skipifsourcedoesntexist
-; TPMImport：程序运行时以相对路径调用 Import\TPMImport.exe
+Source: "{#BuildDir}\resources\SSHCardAgent.exe"; DestDir: "{app}\resources"; Components: agent; Flags: ignoreversion skipifsourcedoesntexist
+; TPMImport：程序运行时以相对路径调用 resources\Import\TPMImport.exe
 ; 只收顶层运行时文件（不递归，避免把 Import\TPMImport 源码工程一起打进去）
 ; 来源目录默认 Import\，带签名构建时由 Builds\Build-Installer.ps1 改成「已签名的临时目录」
-Source: "{#ImportDir}\TPMImport.exe"; DestDir: "{app}\Import"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#ImportDir}\*.dll"; DestDir: "{app}\Import"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#ImportDir}\*.json"; DestDir: "{app}\Import"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#ImportDir}\TPMImport.exe"; DestDir: "{app}\resources\Import"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#ImportDir}\*.dll"; DestDir: "{app}\resources\Import"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#ImportDir}\*.json"; DestDir: "{app}\resources\Import"; Flags: ignoreversion skipifsourcedoesntexist
 ; 依赖安装包：不在安装阶段复制，由 [Code] 按需解包后静默安装
-Source: "OpenSC\{#OpenScMsi}"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "{#BuildDir}\resources\OpenSC\{#OpenScMsi}"; DestDir: "{tmp}"; Flags: dontcopy
 ; 运行库安装包不在仓库里时就不带它（见上面 HaveVcRedist 的说明）
 #ifdef HaveVcRedist
 Source: "{#VcRedistPath}"; DestDir: "{tmp}"; Flags: dontcopy
@@ -327,8 +314,8 @@ Name: "{group}\{cm:AppShortcut}"; Filename: "{app}\SmartCardAPP.exe"; WorkingDir
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{cm:AppShortcut}"; Filename: "{app}\SmartCardAPP.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 ; SSH 代理的快捷方式：要「装了代理」且「勾了创建快捷方式」两条都满足才创建
-Name: "{group}\{cm:AgentShortcut} (WinCryptSSHAgent)"; Filename: "{app}\SSHCardAgent.exe"; WorkingDir: "{app}"; Components: agent; Tasks: agenticon
-Name: "{autodesktop}\{cm:AgentShortcut}"; Filename: "{app}\SSHCardAgent.exe"; WorkingDir: "{app}"; Components: agent; Tasks: agenticon
+Name: "{group}\{cm:AgentShortcut} (WinCryptSSHAgent)"; Filename: "{app}\resources\SSHCardAgent.exe"; WorkingDir: "{app}"; Components: agent; Tasks: agenticon
+Name: "{autodesktop}\{cm:AgentShortcut}"; Filename: "{app}\resources\SSHCardAgent.exe"; WorkingDir: "{app}"; Components: agent; Tasks: agenticon
 
 [Registry]
 ; .tsb（智能卡备份文件）的文件类型关联中与安装路径相关的部分：
@@ -336,35 +323,31 @@ Name: "{autodesktop}\{cm:AgentShortcut}"; Filename: "{app}\SSHCardAgent.exe"; Wo
 ;   · 双击打开 = 用主程序还原（主程序收到 "%1" 后直接进入还原流程）。
 ; 与安装路径无关的部分（.tsb -> ProgID、Content Type 等）在 Config\tsb.reg，
 ; 安装时用 reg import 合并（见下面 [Run] 段）。
-Root: HKA; Subkey: "Software\Classes\TPMSmartCard.Backup\DefaultIcon"; ValueType: string; ValueData: "{app}\Config\iconer\icon02.ico"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\TPMSmartCard.Backup\DefaultIcon"; ValueType: string; ValueData: "{app}\resources\Config\iconer\icon02.ico"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\TPMSmartCard.Backup\shell\open\command"; ValueType: string; ValueData: """{app}\SmartCardAPP.exe"" ""%1"""; Flags: uninsdeletevalue
 
 [Run]
 ; 合并 .tsb 文件类型注册（Config\tsb.reg）
-Filename: "{cmd}"; Parameters: "/c reg import ""{app}\Config\tsb.reg"""; Flags: runhidden
-; 主程序自带 requireAdministrator 清单（BuildPackage.py 里 uac_admin=True）：
-; runasoriginaluser 只表示「以原用户身份」，shellexec 才让条目经过 Windows 外壳
-; （AppInfo 服务）——由外壳负责弹 UAC 完成提权。
-; 少了 shellexec 会走 CreateProcess 路径：对清单要求提升的程序直接失败（错误 740，
-; ERROR_ELEVATION_REQUIRED，不会弹 UAC），表现为「安装完成后点启动没反应 / 没有管理员权限」。
+Filename: "{cmd}"; Parameters: "/c reg import ""{app}\resources\Config\tsb.reg"""; Flags: runhidden
+; 主程序为 asInvoker 清单：shellexec 让条目经过 Windows 外壳（AppInfo 服务）启动，
+; 以安装前的原用户身份运行；若系统组策略要求提权则仍由外壳处理。
 Filename: "{app}\SmartCardAPP.exe"; Description: "{cm:RunApp}"; Flags: postinstall nowait runasoriginaluser shellexec
 ; SSH 密钥代理是托盘程序，按原用户身份启动（不继承管理员权限）；
 ; 默认不勾选，且没勾选「SSH 密钥代理」组件（没装代理）时直接跳过
-Filename: "{app}\SSHCardAgent.exe"; Description: "{cm:RunAgent}"; Components: agent; Flags: postinstall nowait runasoriginaluser unchecked skipifdoesntexist
+Filename: "{app}\resources\SSHCardAgent.exe"; Description: "{cm:RunAgent}"; Components: agent; Flags: postinstall nowait runasoriginaluser unchecked skipifdoesntexist
 ; 项目主页：默认不勾选，勾选后交给外壳用默认浏览器打开（shellexec 支持 URL）
 Filename: "{#AppUrl}"; Description: "{cm:RunGithub}"; Flags: postinstall nowait shellexec unchecked
 
 [UninstallRun]
-; 主程序常驻托盘、代理与 Web 服务常驻后台：卸载前先结束，避免文件占用
+; 主程序常驻托盘、代理常驻后台：卸载前先结束，避免文件占用
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im SmartCardAPP.exe"; Flags: runhidden; RunOnceId: "StopSmartCardApp"
-; FIDO2 设备端进程（虚拟 USB 设备）也要先结束，否则 Fido\ 目录删不掉
+; FIDO2 设备端进程（虚拟 USB 设备）也要先结束，否则 resources\Fido 目录删不掉
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im fido-go.exe"; Flags: runhidden; RunOnceId: "StopFidoDevice"
 ; 移除 FIDO2 的虚拟总线设备节点（驱动包保留：可能被其它 USB/IP 工具共用；
 ; 需要彻底清理时可在程序里「系统设置 - FIDO2」卸载驱动）
 Filename: "{cmd}"; Parameters: "/c pnputil /remove-device ""ROOT\VHCI_UDE\0000"" >nul 2>&1"; Flags: runhidden; RunOnceId: "RemoveFidoVhciUde"
 Filename: "{cmd}"; Parameters: "/c pnputil /remove-device ""USBIPWIN\VHCI\0000"" >nul 2>&1"; Flags: runhidden; RunOnceId: "RemoveFidoVhci"
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im SSHCardAgent.exe"; Flags: runhidden; RunOnceId: "StopSshAgent"
-Filename: "{sys}\taskkill.exe"; Parameters: "/f /im SmartCardWEB.exe"; Flags: runhidden; RunOnceId: "StopWebServer"
 ; 清理「系统设置 - 启动与托盘」写入的自启（计划任务与启动项；不存在时忽略）
 Filename: "{cmd}"; Parameters: "/c schtasks /delete /tn ""TPMSmartCard"" /f"; Flags: runhidden; RunOnceId: "DelAppStartTask"
 Filename: "{cmd}"; Parameters: "/c schtasks /delete /tn ""WinCryptSSHAgent"" /f"; Flags: runhidden; RunOnceId: "DelAgentStartTask"
@@ -375,7 +358,7 @@ Filename: "{cmd}"; Parameters: "/c reg delete ""HKCR\TPMSmartCard.Backup"" /f"; 
 Filename: "{cmd}"; Parameters: "/c reg delete ""HKCR\.tsb"" /f"; Flags: runhidden; RunOnceId: "UnregisterTsbExt"
 
 [InstallDelete]
-; 覆盖升级时清掉旧的 cx_Freeze 运行库目录，避免残留旧模块
+; 覆盖升级时清掉旧版运行库目录，避免残留
 Type: filesandordirs; Name: "{app}\lib"
 
 [UninstallDelete]
@@ -544,11 +527,13 @@ procedure StopRunningApps();
 var
   ResultCode: Integer;
 begin
-  { 覆盖升级前先结束常驻进程：FIDO2 设备端会占用 Fido\fido-go.exe，
+  { 覆盖升级前先结束常驻进程：FIDO2 设备端会占用 resources\Fido\fido-go.exe，
     主程序常驻托盘也会占用自己的 exe，不先结束会导致文件复制失败 }
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im fido-go.exe', '',
        SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im SmartCardAPP.exe', '',
+       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im SSHCardAgent.exe', '',
        SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
@@ -574,7 +559,7 @@ var
 begin
   if not WizardIsTaskSelected('fidodriver') then
     exit;
-  DriverDir := ExpandConstant('{app}\Fido\usbip');
+  DriverDir := ExpandConstant('{app}\resources\Fido\usbip');
   if not FileExists(DriverDir + '\usbip.exe') then
   begin
     Log('FIDO2 驱动包缺失，跳过驱动安装：' + DriverDir);
@@ -589,7 +574,7 @@ begin
     Log('FIDO2 虚拟总线驱动安装完成');
 end;
 
-{ 登录自启：与程序 Module\AutoStart.py 完全一致的写法（计划任务 + 最高权限，
+{ 登录自启：与程序「系统设置 - 启动与托盘」一致的写法（计划任务 + 最高权限，
   登录时不弹 UAC）；计划任务失败才退回 HKCU 的 Run 键。 }
 procedure EnableAutoStart();
 var

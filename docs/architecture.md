@@ -5,68 +5,86 @@
 
 ## 1. 项目定位
 
-Windows 桌面工具，用于**创建与管理 TPM 虚拟智能卡**（TPM Virtual Smart Card），
-并管理卡上的 X.509 证书与密钥：建卡 / 删卡 / 改 PIN、导入与导出证书、本地生成密钥与 CSR、
-云端安全下发证书、借助 OpenSC 与 WinCryptSSHAgent 把卡用于 SSH 登录等场景。
-底层依赖 Windows 自带的 `tpmvscmgr`、`certutil` 与 TPM 硬件。
+面向 Windows 10 1703（Build 15063）及以上 x64 / Windows 11 ARM64 的纯 Go 桌面工具，用于**创建与管理 TPM 虚拟智能卡**（TPM Virtual Smart Card），
+并管理卡上的 X.509 证书与密钥：建卡 / 删卡 / 改 PIN、导入与导出证书、本地生成密钥与 CSR / 自签名证书、
+云端安全下发证书、借助 OpenSC 与内置 SSH 代理把卡用于 SSH 登录，以及整卡 `.tsb` 备份与还原。
+底层依赖 Windows 自带的 `tpmvscmgr`、`certutil`、`certreq`、随包分发的 OpenSC 工具与 TPM 硬件。
 
 ## 2. 进程与入口
 
 | 入口 | 形态 | 说明 |
 |---|---|---|
-| `SmartCardAPP.py` ★ | GUI 主程序（`Win32GUI` + `uac_admin=True`） | 启动流程：`Paths.ensure_workdir()` → `SmartCardAPP()` → `tk.Tk()` / 读配置 / 初始化 i18n / `SmartCardAPI` / `TPMSmartCard` / 注册字体 / 托盘图标（`--minimized` 只驻留托盘） |
-| `SmartCardWEB.py` | 控制台程序（Flask） | 监听 `0.0.0.0:1080`，用于**云端证书下发**的接收端；带证书缓存 `Caches/PullCerts.pkl`；语言按 `?lang=` > Cookie > `Accept-Language` > 程序语言协商 |
-| `SubApp/CertImport.py` | 独立子程序（`CertImport.exe`，GUI + 管理员） | 导入 PFX / CER / CSR |
-| `SubApp/MoreConfig.py` | 模块（主程序内以 `from SubApp.MoreConfig import MoreConfig` 复用，`__main__` 也可单独运行） | OpenSC 安装、SSH 代理安装与启动等辅助配置。仓库**不再随包分发 `MoreConfig.exe`**（历史遗留已清理） |
-| `SubApp/SystemSettings.py` | 主程序内对话框 | 外观 / OpenSC / WinSSH 代理 / TPM 状态 / 关于与更新；`__main__` 仅供开发调试 |
-| `Module/TPMBackup.py` | 库 + CLI | 备份 / 还原核心；`python -m` 方式可做命令行自检 |
-| `Module/I18n.py` | 库 + CLI | 语言包加载与自检 |
+| `desktop/main_windows.go` ★ | 纯 Go 桌面程序（nsgo 原生 GUI，`SmartCardAPP.exe`） | 解析 `--minimized`、`.tsb` 路径等参数；定位含 `Config` 的程序根目录；初始化 `ui.App` 与进程内原生后端；`nsgo.Run` 启动窗口 |
+| `desktop/internal/ui` | GUI 层 | 卡片管理、证书管理、FIDO、SSH2、设置、表单与主题；所有状态通过 `backend.Client.Call` 调用 |
+| `desktop/internal/backend` | 原生后端（进程内） | 读卡扫描、卡片操作、证书流程、云端导入、TSB 备份还原、SSH 代理、FIDO2 凭据存储 / CTAP2 设备端核心、偏好设置、更新检查 |
+| `desktop/package.go` | 打包器（`//go:build ignore`） | 唯一发布打包入口：交叉编译 `SmartCardAPP.exe`、注入图标 / 清单 / 版本，复制运行期资源 |
+| `desktop/internal/startup` | 启动辅助 | 开机自启（计划任务 / Run 键）、OpenSC 安装、语言与路径辅助 |
+
+当前实现是**纯 Go 单进程**：不启动独立后端进程或 Web 服务，也不依赖 Python。仓库内的旧 Python 实现、测试、构建脚本与依赖清单已全部移除。
 
 ## 3. 模块分层
 
-`Module/` 是核心库，界面与子程序都复用它。
+Go 桌面代码位于 `desktop/`：
 
-| 分层 | 模块 | 职责 |
+| 分层 | 位置 / 文件 | 职责 |
 |---|---|---|
-| **基础设施** | `Paths.py` ★ | 程序根目录与资源绝对路径解析、工作目录归位（`TPMSMART_HOME` 可覆盖） |
-| | `Version.py` ★ | 版本与仓库信息**单一来源**、版本比较；当前 `VERSION = 1.6.0` |
-| | `I18n.py` | 多语言核心（桌面 + Web 共用）：加载 / 回退 / 继承（`_extends`）/ 单例 |
-| | `AppConfigure.py` | 子界面的布局与文案入口（读 `Config/*.json`） |
-| | `Theme.py`、`TrayIcon.py` | 主题、托盘图标（纯 ctypes 封装 `Shell_NotifyIcon`）；日期控件统一用 ttkbootstrap 的 `DateEntry` |
-| **智能卡与 TPM** | `TPMSmartCard.py` | `tpmvscmgr.exe` 封装：建卡 / 删卡 / 改 PIN / CSR / 证书导入导出 / TPM 状态 |
-| | `SmartCardAPI.py` | 读卡与证书读取门面（默认 OpenSC，可回退 Certutil） |
-| | `OpenSCDealer.py` / `CertutilDeal.py` | 两种读取后端的解析实现 |
-| | `Certificates.py` / `SmartCardObj.py` | X.509 解析数据类、卡片与证书数据对象 |
-| **备份与还原** | `TPMBackup.py` ★ | `.tsb` 打包 / 还原、设备节点重建、设备属性读写、诊断与日志 |
-| | `DPAPI.py` ★ | DPAPI 加解密与**令牌借用**（SYSTEM / LOCAL SERVICE / NETWORK SERVICE） |
-| **云端下发** | `Cryptography.py` | 取件码规范化 + PBKDF2-SHA256 派生 + AES-256-CBC |
-| **系统集成** | `AutoStart.py` | 开机自启（登录触发计划任务提权 + `HKCU\...\Run` 兜底） |
+| **界面** | `desktop/internal/ui/app_windows.go` ★ | 应用状态、路由、刷新与后端请求分发 |
+| | `home_windows.go`、`navigation_windows.go`、`forms_windows.go` | 卡片列表 / 详情、侧栏导航、建卡 / 导入 / CSR / 删除等表单 |
+| | `settings_windows.go`、`theme_windows.go`、`about_windows.go` | 外观、启动、SSH、TPM、FIDO、关于与更新、主题 |
+| | `services_windows.go`、`card_format_windows.go` | 服务提示与卡片显示格式化 |
+| **原生后端** | `desktop/internal/backend/client_windows.go` | `Client.Call` 方法路由与结果结构 |
+| | `scan_windows.go` | OpenSC 读卡器 / 序列号 / PIN / 密钥与证书扫描 |
+| | `cardops_windows.go` | `tpmvscmgr` 建卡 / 删卡、OpenSC 改 PIN / 重置 PIN、`certutil` 导入 PFX / 删除密钥 |
+| | `enrollment_windows.go` | `certreq` 生成 CSR / 自签名证书 / 接受 P7B、CSP 列表 |
+| | `certificates_windows.go` | 证书详情解析、系统查看器打开、导出 `.crt` |
+| | `cloud_windows.go` | 云端下发导入：取件码（PBKDF2-HMAC-SHA256 + AES-256-CBC）与交换密钥（X25519） |
+| | `tsb_windows.go`、`tsb_device_*_windows.go` | `.tsb` 打包 / 校验 / 还原；设备属性、DPAPI 令牌借用、TPM 指纹、FIDO 凭据随卡备份与还原 |
+| | `ssh_windows.go`、`sshagent_windows.go` | 证书目录 / 公钥登记 / `~/.ssh/authorized_keys` 维护；内置 OpenSSH 命名管道 SSH 代理 |
+| | `fido_cbor.go`、`fido_helpers_windows.go`、`fido_clientpin_windows.go`、`fido_store_windows.go`、`fido_ctap_windows.go`、`fido_runtime_windows.go`、`fido_service_windows.go`、`fido_api_windows.go` | FIDO2 完整 Go 实现：CBOR 编解码、clientPIN 密码学、凭据存储与设置、CTAP2 设备端核心（GetInfo / MakeCredential / GetAssertion / ClientPIN 等）、设备运行期与命名管道服务、API 及与 `Client.Call` / `scan` / UI 的接线，并支持 TSB 中的 FIDO 凭据备份/还原 |
+| | `preferences_windows.go`、`update_windows.go` | 设置 / 主题 / 语言、关于与检查更新 |
+| **启动辅助** | `desktop/internal/startup/*` | 开机自启项管理、OpenSC 安装与本地化 |
+| **打包** | `desktop/package.go` | Go 构建、图标与清单资源注入、版本注入、产物复制 |
+| | `desktop/packaging/package_test.go` | 打包器参数与产物内容测试 |
+
+> **原生后端文件清单**（`desktop/internal/backend/`，均为纯 Go 实现）：
+> `client_windows.go`（`Client.Call` 路由）、`scan_windows.go`、`cardops_windows.go`、`enrollment_windows.go`、
+> `certificates_windows.go`、`cloud_windows.go`、`preferences_windows.go`、`update_windows.go`、`ssh_windows.go`、
+> `sshagent_windows.go`、`tsb_windows.go`、`tsb_device_windows.go`、`tsb_device_dpapi_windows.go`、
+> `tsb_device_fido_windows.go`、`tsb_device_props_windows.go`、`tsb_device_restore_windows.go`、
+> `tsb_device_tpm_windows.go`、`fido_cbor.go`、`fido_helpers_windows.go`、`fido_clientpin_windows.go`、
+> `fido_store_windows.go`、`fido_ctap_windows.go`、`fido_runtime_windows.go`、`fido_service_windows.go`、
+> `fido_api_windows.go`；测试文件为对应的 `*_test.go`。
 
 ## 4. 依赖的外部程序
 
 | 程序 | 用途 | 来源 |
 |---|---|---|
-| `tpmvscmgr.exe` | 建卡 / 删卡 / 改 PIN（**必须在本地控制台会话**执行） | 只使用 `%SystemRoot%\System32\tpmvscmgr.exe`（Windows 8+ 自带）；仓库内的副本已清理，代码中**没有**回退逻辑 |
-| `certutil.exe` | 证书与卡片信息查询（`certutil -scinfo`） | 系统自带 |
-| OpenSC 工具（`opensc-tool.exe`、`pkcs15-tool.exe` 等） | 读卡与读证书的默认后端 | **随程序分发**（`OpenSC/` 目录），系统级安装可选 |
-| `Import/TPMImport.exe`（.NET） | 证书导入辅助 | 随程序分发 |
-| `SSHCardAgent.exe` | WinCryptSSHAgent，SSH 场景 | 第三方，随程序分发 |
+| `tpmvscmgr.exe` | 建卡 / 删卡 / 改 PIN（**必须在本地控制台会话**执行） | 只使用 `%SystemRoot%\System32\tpmvscmgr.exe`（Windows 自带）；代码中**没有**回退逻辑 |
+| `certutil.exe` | 导入 PFX（`-importpfx`）、删除密钥（`-delkey`）、列出 CSP | 系统自带 |
+| `certreq.exe` | 生成 CSR / 自签名证书（`-new -f`）、接受 P7B（`-Accept -machine`） | 系统自带 |
+| OpenSC 工具（`opensc-tool.exe`、`pkcs15-tool.exe` 等） | 读卡、读序列号 / PIN / 密钥 / 证书 | **随程序分发**（`resources/OpenSC/` 目录），系统级安装可选 |
+| `resources/Import/TPMImport.exe`（.NET） | 随包证书导入运行期组件（按架构提供） | 随程序分发 |
+| `resources/SSHCardAgent.exe` | WinCryptSSHAgent，外挂 SSH 代理（可选，**仅 x64**） | 第三方，随程序分发 |
+| `resources/Fido/fido-go.exe` + `resources/Fido/usbip/` | FIDO2 设备端 / 虚拟 USB 总线驱动运行期（**仅 x64**） | 随程序分发（不含 `src/`） |
+| 内置 SSH 代理 | 监听 `\\.\pipe\openssh-ssh-agent`，用卡上证书私钥签名 | Go 原生实现，运行在主程序进程内 |
+
+说明：当前 Go 原生读卡只走 OpenSC，不包含 `certutil` 回退分支；内置 SSH 代理与外挂 `SSHCardAgent.exe` 共用同一管道，默认推荐内置代理。
 
 ## 5. 界面与配置驱动
 
-* 技术栈：**Tkinter + ttkbootstrap**（另有 `pyglet` 仅用于注册字体）；界面**纯代码构建**，没有 `.ui` 文件。
-* 布局与文案由 `Config/` 下的 JSON 驱动：`tables.json` / `frames.json` / `button.json` / `labels.json` / `cncode.json`；
-  主程序据此生成控件（`view_frames` / `view_tables` / `view_button` / `view_labels` / `view_hint`）。
-* 资源：`Config/iconer/*.ico`、`Config/myfont/*.ttf|otf`、`Config/cacert/*.cer`。
-* `templates/` 与 `static/` **仅服务 Web 端**（Flask）。
+* 技术栈：**Go + nsgo** 原生 GUI；界面由 `resources/Config/` 下的 JSON 驱动布局、文案、主题与字体。
+* `resources/Config/locales/*.json` 保存 11 种语言；`resources/Config/desktop.json` 保存桌面版新增文案与覆盖项；
+  `resources/Config/tables.json`、`frames.json`、`button.json`、`labels.json`、`cncode.json`、`themes.json` 等为旧界面布局与主题数据（部分字段仍被桌面界面与配置读取）。
+* 资源：`resources/Config/iconer/*`、`resources/Config/myfont/*`、`resources/Config/cacert/*`。
+* 旧 Python Web 参考端及其 `templates/`、`static/` 资源已随 Python 代码一并移除。
 
 ## 6. 多语言机制
 
-* 语言包：`Config/locales/<code>.json`，扁平「键 → 字符串（或字符串数组）」；`_` 前缀为元数据
+* 语言包：`resources/Config/locales/<code>.json`，扁平「键 → 字符串（或字符串数组）」；`_` 前缀为元数据
   （`_name` / `_font` / `_wide` / `_extends`）。当前 **11 种**：`de en es fr it ja ko pt ru zh-Hans zh-Hant`。
-* 加载：`I18n.locales_dir()` → `locale_path()` → `_read_locale_file()` → `load_locale()`（带缓存与 `_extends` 继承合并）；
-  目录可用 `TPMSMART_LOCALE_DIR` 覆盖；`Config/global.json` 是旧版语言文件的回退路径。
-* 选择优先级：用户设置 > `TPMSMART_LANG` > 系统语言 > `zh-Hans` > `en` > 键名本身。
+* Go 后端 `preferences_windows.go` 加载 `resources/Config/locales`，以 `zh-Hans` / `en` 兜底并按 `_extends` 合并继承链；
+  再叠加 `resources/Config/desktop.json` 中对应语言（以及 `en`）的桌面版文案。
+* 选择优先级：用户设置 > `TPMSMART_LANG` > 系统 UI 语言 > `zh-Hans`。
 * 键命名规律：`msg_set_*` / `msg_tpm_*` / `msg_bak_*` / `msg_rec_*` / `msg_cert_*`、按钮 `b_*`、`theme_*`、`web_*`、
   以及表格列名（`card_name` / `cert_guid` / `pub_length` 等）。
 
@@ -74,11 +92,11 @@ Windows 桌面工具，用于**创建与管理 TPM 虚拟智能卡**（TPM Virtu
 
 | 用途 | 路径 | 备注 |
 |---|---|---|
-| 程序根目录 | 含 `Config` 子目录的那个目录 | 可用 `TPMSMART_HOME` 覆盖 |
-| 用户设置 | `%APPDATA%\TPMSmartCard\settings.json` | 语言、主题等 |
+| 程序根目录 | 含 `resources\Config` 子目录的那个目录（安装目录 / 绿色版解压目录） | TSB 诊断可用 `TPMSMART_HOME` 覆盖查找 `resources/OpenSC/` 的根目录 |
+| 用户设置 | `%APPDATA%\TPMSmartCard\settings.json` | 语言、主题、SSH 等（Go 通过 `os.UserConfigDir()` 定位） |
 | 备份 / 还原日志 | `%APPDATA%\TPMSmartCard\logs\<tag>-<时间戳>.log` | 另有 `enum-orphan-<uid>.reg` 等取证文件 |
+| FIDO2 运行期数据 | `%APPDATA%\TPMSmartCard\Fido\` | 按卡保存的 FIDO2 凭据数据 |
 | `.tsb` 备份包 | 用户自选；默认名 `卡片名-实例编号.tsb` | 格式见 `design-backup-restore.md` §2 |
-| Web 证书缓存 | `<程序根>\Caches\PullCerts.pkl` | 先写 `.tmp` 再 `os.replace` |
 | 卡片数据（系统侧） | `%SystemRoot%\ServiceProfiles\LocalService\AppData\Local\Microsoft\Windows\SmartCard\Tpm\<store GUID>\` | 见 §8 |
 | 设备节点（系统侧） | `HKLM\SYSTEM\CurrentControlSet\Enum\ROOT\SMARTCARDREADER\<实例>` | `Properties` 子键受 ACL 保护 |
 
@@ -111,38 +129,53 @@ Windows 桌面工具，用于**创建与管理 TPM 虚拟智能卡**（TPM Virtu
 依赖关系（还原顺序即由此决定）：④ 决定读卡器是否发布 → ② 提供卡内数据 →
 ③ 让驱动找到卡上密钥 → ⑤ 决定密钥容器能否建起来（证书才会出现）。
 
-## 9. 版本与发布
+## 9. 平台、版本与发布
 
-* **版本号单一来源**：`Module/Version.py` 的 `VERSION`（可用环境变量 `TPMSMART_VERSION` 覆盖），当前 `1.6.0`；
-  `install.iss` 有环境变量兜底（`TPMSMART_VERSION` / `TPMSMART_VERSION4`）。
-* 两条构建线：
+* **支持平台**：Windows 10 1703（Build 15063）+ x64（`amd64`）；Windows 11 ARM64（`arm64`，OpenSC 仍为 x64 工具、依赖 Win11 x64 仿真）。
+  不再支持 Windows 7 / 8 / 8.1 与 x86（32 位）。
+* **版本号**：始终两段数字 `X.Y`，Git 标签带 `v`（如 `v2.1`）。打包器读取 `TPMSMART_VERSION`（可带 `v` 前缀，省略默认 `2.0`）
+  并以 `-ldflags -X .../backend.version=X.Y` 注入；`install.iss` 使用 `TPMSMART_VERSION` / `TPMSMART_VERSION4`
+  （四段版本默认由 `X.Y` 补 `.0.0` 得到）。
+* **唯一打包入口**：`desktop/package.go`，在 `desktop` 目录运行 `go run package.go -out ../build/package/win-x64`
+  （可选 `-arch amd64|arm64`，arm64 输出目录为 `../build/package/win-arm64`；输出目录必须不存在）。产物包含：
 
-| 线 | 脚本 | 产物 |
-|---|---|---|
-| cx_Freeze | `BuildPackage.py` | 3 个 exe（`SmartCardAPP` / `SmartCardWEB` / `CertImport`）+ 随包资源；经 `install.iss`（Inno Setup 6.5+）打成安装包 |
-| Nuitka | `BuildNuitka.py` | standalone **目录**（刻意不用 `--onefile`）：`build/nuitka/TPMSmartCard/` |
+| 产物 | 说明 |
+|---|---|
+| `SmartCardAPP.exe` | 根目录：纯 Go + nsgo 主程序（含图标与清单资源） |
+| `resources/Config/` | 完整配置目录（locales、myfont、iconer、`desktop.json`、`global.json`、`tsb.reg`、`cacert` 等） |
+| `resources/OpenSC/` | 随包 OpenSC 工具与 MSI |
+| `resources/Import/` | 当前架构的 `TPMImport.exe` 及 DLL/JSON 运行期（arm64 取 `Import/arm64`） |
+| `resources/Fido/` | **仅 x64**：`fido-go.exe` + `usbip/`（不含 `src/`） |
+| `resources/SSHCardAgent.exe` | **仅 x64**（仓库存在时）：可选外挂 SSH 代理 |
+| `licenses/` | 许可文件：`LICENSE`、`nsgo-LICENSE.txt`、`nsgo-NOTICE.txt`、`lucide-LICENSE.txt` |
 
-* 签名：`Builds/Sign-Windows.ps1` + `CertumSigning.ps1`（signtool + Certum 云签名，TSA `time.certum.pl`）；
+  纯 Go 单进程产物，不依赖 Python。arm64 包省略 `resources/SSHCardAgent.exe` 与 `resources/Fido/`。
+
+* **安装包**：`install.iss`（Inno Setup 6.5+，`MinVersion=10.0.15063`），由 `Builds/Build-Installer.ps1` 编译；
+  产物默认 `dist\TPMSmartCard-go-local-win10-x64-setup.exe`（arm64 通过 `TPMSMART_ARCH=arm64` 切换）。
+* **签名**：`Builds/Sign-Windows.ps1` + `CertumSigning.ps1`（signtool + Certum 云签名，TSA `time.certum.pl`）；
   未配置证书时优雅跳过，`TPMSMART_SIGN_REQUIRED=1` 时失败。
-* CI：`build-client-release.yml`（cx_Freeze 线，push main → 滚动 beta 预发布；手动触发可发布正式版）与
-  `build-client-nuitka.yml`（Nuitka 线，产物 zip 与前者按文件名区分）。
-* 依赖固化：`requirements.txt`（运行时）与 `requirements-nuitka.txt`（追加 Nuitka 相关）。
+* **CI**：
+  * `build-client-release.yml`：x64 绿色版 zip + Inno 安装包（push `main` → 滚动 `beta`；手动触发可发正式 Release，标签 `vX.Y`）；
+  * `build-client-release-arm64.yml`：Windows 11 ARM64 绿色版 zip + 安装包（当前不签名）；
+  * `build-docs.yml`：文档站。
+  * 已移除 `build-client-nuitka.yml` 与 `build-client-release-x86.yml`。
 
 ## 10. 工程约定
 
 1. **失败不得伪装成"没有"**：读不到数据要报错或明确告警，不允许静默返回空值后继续
-   （历史上因此出过"厂商卡片身份 0 项"假警告、`os.walk` 静默丢文件等问题）。
+   （历史上因此出过"厂商卡片身份 0 项"假警告、遍历时静默丢文件等问题）。
 2. **诊断要能落地**：备份 / 还原结果必须同时给出「结论 + 逐条日志 + 现场诊断」并落盘到日志文件，
    保证 GUI 下也能看到失败在哪一步。
-3. **Win32 句柄与指针**：跨函数传递句柄前统一包 `c_void_p` 或声明 `argtypes`（64 位句柄被当 32 位
-   `int` 会抛 `OverflowError`）。
-4. **权限**：涉及设备节点注册、`ProgramData` 写入、DPAPI 令牌借用的功能都要求管理员。
+3. **Win32 句柄与指针**：统一使用 `golang.org/x/sys/windows` 的句柄与指针类型，避免把 64 位句柄或指针截断成 32 位（历史实现曾因此触发 `OverflowError`）。
+4. **权限**：主程序为 `asInvoker` 清单；涉及设备节点注册、`ProgramData` 写入、DPAPI 令牌借用、建卡/删卡/还原等操作在程序内校验管理员权限并给出明确提示。
 5. **系统限制要写进使用说明**：建卡 / 删卡不能在任何远程会话（RDP / Terminal Services）里执行。
 
 ## 11. 已知的结构性待办
 
 | 项 | 说明 |
 |---|---|
-| 大文件拆分 | `SmartCardAPP.py`（约 112 KB）与 `Module/TPMBackup.py`（约 108 KB）体量大，建议按「界面 / 流程 / 平台适配」再分层 |
-| 测试缺口 | 无自动化测试目录；目前依赖 `Builds/*.ps1` 真机脚本与手工验收（见 `report-backup-restore.md` §9） |
-| 文档缺口 | 用户手册、发布流程、云端下发协议、Web 端说明尚未编写（见 [`README.md`](README.md) 待补清单） |
+| 旧 Python 代码清理 | **已完成**：旧 Python 入口、模块、Web 参考端、测试、旧构建脚本与依赖清单已全部移除，仓库与发布均为纯 Go 实现 |
+| FIDO2 实现 | **已完成**：Go 原生模块 `fido_cbor` / `fido_clientpin` / `fido_store` / `fido_ctap` / `fido_runtime` / `fido_service` / `fido_api`（含 `fido_helpers_windows.go`）已接线到 `Client.Call` / `scan` / UI，并支持 TSB 中的 FIDO 凭据备份/还原；旧 Python 已移除 |
+| 测试缺口 | 已补 Go 单元测试与打包集成测试，但真机（建卡 / 读卡 / TSB 还原 / FIDO2）仍依赖手工验收与真机脚本 |
+| 文档缺口 | 发布流程、云端下发协议尚未写成独立文档（见 [`README.md`](README.md) 待补清单） |

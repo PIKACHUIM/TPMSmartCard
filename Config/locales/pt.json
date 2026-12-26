@@ -367,5 +367,12 @@
   "msg_fido_delete_fail": "Falha ao eliminar a credencial FIDO2",
   "msg_fido_card_label": "Cartão usado para FIDO2:",
   "msg_fido_card_auto": "Automático (último usado / primeiro disponível)",
-  "msg_fido_runtime": "Programa do dispositivo:"
+  "msg_fido_runtime": "Programa do dispositivo:",
+  "csr_mode_title": "Tipo de certificado",
+  "csr_mode_csr": "Solicitação de assinatura de certificado (CSR)",
+  "csr_mode_self": "Certificado autoassinado",
+  "csr_mode_tip": "A CSR é enviada a uma AC para emitir o certificado; o certificado autoassinado é gerado localmente e salvo como arquivo .cer.",
+  "csr_save_csr": "Salvar arquivo CSR",
+  "csr_save_self": "Gerar e salvar certificado autoassinado",
+  "msg_cloud_native": "O backend integrado de importação em nuvem é chamado diretamente; se ainda não estiver pronto, o erro real será exibido."
 }

@@ -16,7 +16,7 @@ Générez les clés et les CSR en local, ou recevez les certificats en toute sé
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](../LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%208%2B-0078D6.svg)](#-configuration-requise)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-configuration-requise)
 
 🌐 [Documentation en ligne](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [Architecture](../docs/architecture.md) · 💾 [Conception sauvegarde/restauration](../docs/design-backup-restore.md) · 🛠️ [Dépannage](../docs/troubleshooting.md) · 🔐 [Modèle de sécurité](../docs/security.md)
 
@@ -42,7 +42,7 @@ Générez les clés et les CSR en local, ou recevez les certificats en toute sé
 
 ### Scénarios et outils
 
-* **Connexion SSH2** : avec WinCryptSSHAgent, utilisez la clé privée de la carte pour vous connecter aux serveurs distants
+* **Connexion SSH2** : agent SSH intégré (canal nommé OpenSSH) utilisant la clé privée de la carte pour vous connecter aux serveurs distants ; les paquets x64 incluent aussi `resources/SSHCardAgent.exe` en option
 * **Outils d'environnement** : installer / démarrer OpenSC et l'agent SSH, consulter l'état du TPM, exporter certificats et clés publiques
 * **Interface multilingue** : 11 langues (简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Italiano / Português / Русский / Español)
 
@@ -61,7 +61,7 @@ Générez les clés et les CSR en local, ou recevez les certificats en toute sé
 > Utilisez la console locale ou connectez-vous avec `mstsc /admin`.
 
 > [!TIP]
-> Les outils [OpenSC](https://github.com/OpenSC/OpenSC/releases) nécessaires à la lecture des cartes sont **fournis avec l'application** (dossier `OpenSC` à côté du programme),
+> Les outils [OpenSC](https://github.com/OpenSC/OpenSC/releases) nécessaires à la lecture des cartes sont **fournis avec l'application** (dossier `resources/OpenSC` à côté du programme),
 > aucune installation séparée n'est requise ; le composant OpenSC à l'échelle du système proposé par l'installateur est facultatif et ne sert qu'à d'autres logiciels (clients PKCS#11, minidrivers de cartes physiques, etc.).
 
 ---
@@ -70,10 +70,12 @@ Générez les clés et les CSR en local, ou recevez les certificats en toute sé
 
 | Élément | Exigence |
 |---|---|
-| Système | Windows 8 x86 / x64 ou version ultérieure (**droits d'administrateur requis**) |
+| Système | **Windows 10 1703 (Build 15063) ou version ultérieure x64** ou **Windows 11 ARM64** (paquet arm64 natif ; **droits d'administrateur requis pour les opérations sur les cartes**) |
 | Matériel | TPM 1.2 / 2.0 ou version ultérieure |
 | Composants système | `tpmvscmgr`, `certutil` (fournis avec Windows) |
-| Composants inclus | Outils OpenSC, WinCryptSSHAgent, `Import` (outil .NET d'import de certificats) |
+| Composants inclus | Dans `resources/` : outils OpenSC, `Import` (outil .NET d'import de certificats avec `TPMImport.exe`) et `Config` ; l'agent SSH est intégré au programme principal ; les paquets x64 incluent aussi `resources/SSHCardAgent.exe` et le runtime `resources/Fido/` (`fido-go.exe`, `usbip/`) ; fichiers de licence dans `licenses/` |
+
+> Windows 7 / 8 / 8.1 et x86 (32 bits) ne sont plus pris en charge ; les versions figées Python et le paquet de compatibilité `-compat` ont été supprimés.
 
 ---
 
@@ -81,33 +83,34 @@ Générez les clés et les CSR en local, ou recevez les certificats en toute sé
 
 | Aspect | Valeur |
 |---|---|
-| Langage / exécution | Python **3.11** |
-| Interface | Tkinter + ttkbootstrap (interface entièrement construite en code ; dispositions pilotées par `Config/*.json`) |
-| Opérations sur la carte | `tpmvscmgr` (création / suppression / changement de PIN) + OpenSC (lecture de la carte et des certificats) + couche PnP / SetupAPI maison |
-| Sauvegarde et restauration | format `.tsb` (zip) maison ; `Module/DPAPI.py` gère le chiffrement/déchiffrement DPAPI et l'emprunt de jeton |
-| Empaquetage | deux chaînes : **cx_Freeze** (versions de production, installateur via Inno Setup) et **Nuitka** (dossier autonome) |
-| Localisation | `Config/locales/*.json`, 11 langues |
+| Langage / exécution | **Go 1.27.5+**, application de bureau pure Go unique (`CGO_ENABLED=0`) ; interface avec **nsgo v0.7.0** |
+| Interface | GUI native nsgo (dispositions, thèmes et textes pilotés par `resources/Config/*.json` et `resources/Config/locales/*.json`) |
+| Opérations sur la carte | `tpmvscmgr` + OpenSC + implémentation native Go de PnP / SetupAPI / DPAPI / cryptographie |
+| Sauvegarde et restauration | paquet `.tsb` (zip) et restauration en Go natif, chiffrement DPAPI et emprunt de jeton (`desktop/internal/backend/tsb_*.go`) |
+| Empaquetage | point d'entrée unique `desktop/package.go` (sortie `build/package/win-x64`, arm64 : `build/package/win-arm64`) + installateur Inno Setup 6.5+ |
+| Localisation | `resources/Config/locales/*.json` + `resources/Config/desktop.json`, 11 langues |
+
+> Ce dépôt est une implémentation pure Go à processus unique sans dépendance à Python : tout l'ancien code Python, les tests, les scripts de compilation et les listes de dépendances ont été supprimés ; les paquets publiés ne contiennent ni runtime Python ni fichiers `*.py`.
 
 ---
 
 ## 🛠️ Développement et compilation
 
-```bash
-# 1. Préparer un environnement Python 3.11 (un script d'aide est fourni)
-powershell -File Builds\NewVenv-PY313.ps1
+Prérequis : Go **1.27.5+** sous Windows. L'empaqueteur exige que le dossier de sortie **n'existe pas encore** (supprimez l'ancien dossier avant de recompiler).
 
-# 2. Installer les dépendances
-pip install -r requirements.txt
+```powershell
+# 1. Générer le paquet pure Go (seul point d'entrée d'empaquetage ; à exécuter dans desktop/)
+cd desktop
+$env:TPMSMART_VERSION = "2.1"   # facultatif : version à deux segments, ex. 2.1 / v2.1 ; 2.0 par défaut
+go run package.go -out ../build/package/win-x64   # facultatif : -arch amd64|arm64
+cd ..
 
-# 3. Exécuter directement depuis les sources (droits d'administrateur requis)
-python SmartCardAPP.py
-
-# 4. Compiler
-python BuildPackage.py build      # cx_Freeze : trois exécutables + ressources incluses
-python BuildNuitka.py             # Nuitka : build/nuitka/TPMSmartCard/
+# 2. (Facultatif) Compiler l'installateur Inno Setup (nécessite Inno Setup 6.5+)
+powershell -File Builds\Build-Installer.ps1
 ```
 
-* Auto-vérification des dépendances : `python Builds/check_imports.py`
+Contenu du paquet : `SmartCardAPP.exe` à la racine ; dans `resources/` : `Config/`, `OpenSC/`, `Import/` selon l'architecture (avec `TPMImport.exe`), `Fido/` réservé au x64 (`fido-go.exe` + `usbip/`, sans `src/`) et `SSHCardAgent.exe` ; dans `licenses/` : `LICENSE`, `nsgo-LICENSE.txt`, `nsgo-NOTICE.txt`, `lucide-LICENSE.txt`. Les paquets arm64 omettent `SSHCardAgent.exe` et le runtime `Fido/`.
+
 * Guide de développement complet (exécution, empaquetage, signature, CI, débogage sur machine réelle) : [guide de développement](../docs/dev-guide.md)
 * Structure du code et responsabilités des modules : [architecture](../docs/architecture.md)
 

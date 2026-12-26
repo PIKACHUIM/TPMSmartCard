@@ -367,5 +367,12 @@
   "msg_fido_delete_fail": "Échec de la suppression de l'identifiant FIDO2",
   "msg_fido_card_label": "Carte utilisée pour FIDO2 :",
   "msg_fido_card_auto": "Automatique (dernière utilisée / première disponible)",
-  "msg_fido_runtime": "Programme du périphérique :"
+  "msg_fido_runtime": "Programme du périphérique :",
+  "csr_mode_title": "Type de certificat",
+  "csr_mode_csr": "Demande de signature de certificat (CSR)",
+  "csr_mode_self": "Certificat auto-signé",
+  "csr_mode_tip": "Une CSR est soumise à une AC pour émettre un certificat ; un certificat auto-signé est généré localement et enregistré dans un fichier .cer.",
+  "csr_save_csr": "Enregistrer le fichier CSR",
+  "csr_save_self": "Générer et enregistrer le certificat auto-signé",
+  "msg_cloud_native": "Le backend d'import cloud intégré est appelé directement ; s'il n'est pas encore prêt, l'erreur réelle s'affiche."
 }

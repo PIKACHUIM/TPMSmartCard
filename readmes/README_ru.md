@@ -16,7 +16,7 @@ _Графический инструмент для создания вирту�
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](../LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%208%2B-0078D6.svg)](#-требования)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-требования)
 
 🌐 [Онлайн-документация](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [Архитектура](../docs/architecture.md) · 💾 [Проектирование резервного копирования](../docs/design-backup-restore.md) · 🛠️ [Устранение неполадок](../docs/troubleshooting.md) · 🔐 [Модель безопасности](../docs/security.md)
 
@@ -42,7 +42,7 @@ _Графический инструмент для создания вирту�
 
 ### Сценарии и инструменты
 
-* **Вход по SSH2**: вместе с WinCryptSSHAgent позволяет входить на удалённые серверы закрытым ключом с карты
+* **Вход по SSH2**: встроенный SSH-агент (именованный канал OpenSSH) использует закрытый ключ на карте для входа на удалённые серверы; в x64-пакетах также есть дополнительный `resources/SSHCardAgent.exe`
 * **Инструменты окружения**: установка и запуск OpenSC и SSH-агента, просмотр состояния TPM, экспорт сертификатов и открытых ключей
 * **Многоязычный интерфейс**: 11 языков (简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Italiano / Português / Русский / Español)
 
@@ -61,7 +61,7 @@ _Графический инструмент для создания вирту�
 > Работайте с локальной консоли или подключайтесь через `mstsc /admin`.
 
 > [!TIP]
-> Инструменты [OpenSC](https://github.com/OpenSC/OpenSC/releases), необходимые для чтения карт, **поставляются вместе с программой** (папка `OpenSC` рядом с программой),
+> Инструменты [OpenSC](https://github.com/OpenSC/OpenSC/releases), необходимые для чтения карт, **поставляются вместе с программой** (папка `resources/OpenSC` рядом с программой),
 > поэтому отдельная установка не нужна; системный компонент OpenSC в установщике необязателен и нужен только другому ПО (клиенты PKCS#11, minidriver физических карт и т. п.).
 
 ---
@@ -70,10 +70,12 @@ _Графический инструмент для создания вирту�
 
 | Пункт | Требование |
 |---|---|
-| Система | Windows 8 x86 / x64 или новее (**требуются права администратора**) |
+| Система | **Windows 10 1703 (Build 15063) или новее x64** либо **Windows 11 ARM64** (нативный пакет arm64; **для операций с картой требуются права администратора**) |
 | Аппаратное обеспечение | TPM 1.2 / 2.0 или новее |
 | Системные компоненты | `tpmvscmgr`, `certutil` (входят в состав Windows) |
-| Компоненты в поставке | Инструменты OpenSC, WinCryptSSHAgent, `Import` (инструмент .NET для импорта сертификатов) |
+| Компоненты в поставке | В `resources/`: инструменты OpenSC, `Import` (инструмент .NET для импорта сертификатов с `TPMImport.exe`) и `Config`; SSH-агент встроен в основную программу; в x64-пакетах также есть `resources/SSHCardAgent.exe` и среда `resources/Fido/` (`fido-go.exe`, `usbip/`); лицензионные файлы в `licenses/` |
+
+> Windows 7 / 8 / 8.1 и x86 (32 бита) больше не поддерживаются; сборки Python и совместимый пакет `-compat` также удалены.
 
 ---
 
@@ -81,33 +83,34 @@ _Графический инструмент для создания вирту�
 
 | Аспект | Значение |
 |---|---|
-| Язык / среда | Python **3.11** |
-| Интерфейс | Tkinter + ttkbootstrap (интерфейс полностью строится кодом; раскладки задаются в `Config/*.json`) |
-| Операции с картой | `tpmvscmgr` (создание / удаление / смена PIN) + OpenSC (чтение карты и сертификатов) + собственный слой PnP / SetupAPI |
-| Резервное копирование | собственный формат `.tsb` (zip); `Module/DPAPI.py` отвечает за шифрование/расшифровку DPAPI и олицетворение токена |
-| Сборка | два конвейера: **cx_Freeze** (релизные сборки, установщик на Inno Setup) и **Nuitka** (каталог standalone) |
-| Локализация | `Config/locales/*.json`, 11 языков |
+| Язык / среда | **Go 1.27.5+**, единственное настольное приложение на чистом Go (`CGO_ENABLED=0`); интерфейс на **nsgo v0.7.0** |
+| Интерфейс | нативный GUI nsgo (раскладки, темы и тексты задаются `resources/Config/*.json` и `resources/Config/locales/*.json`) |
+| Операции с картой | `tpmvscmgr` + OpenSC + нативная реализация на Go для PnP / SetupAPI / DPAPI / криптографии |
+| Резервное копирование и восстановление | нативные Go `.tsb` (zip) упаковка и восстановление, шифрование DPAPI и олицетворение токена (`desktop/internal/backend/tsb_*.go`) |
+| Сборка | единственная точка входа `desktop/package.go` (вывод `build/package/win-x64`, arm64: `build/package/win-arm64`) + установщик Inno Setup 6.5+ |
+| Локализация | `resources/Config/locales/*.json` + `resources/Config/desktop.json`, 11 языков |
+
+> Этот репозиторий — однопроцессная реализация на чистом Go без зависимости от Python: весь старый код Python, тесты, скрипты сборки и списки зависимостей удалены; релизные пакеты не содержат среду Python и файлы `*.py`.
 
 ---
 
 ## 🛠️ Разработка и сборка
 
-```bash
-# 1. Подготовьте окружение Python 3.11 (в репозитории есть вспомогательный скрипт)
-powershell -File Builds\NewVenv-PY313.ps1
+Требование: Go **1.27.5+** под Windows. Упаковщик требует, чтобы каталога вывода **ещё не существовало** (перед повторной сборкой удалите старый каталог).
 
-# 2. Установите зависимости
-pip install -r requirements.txt
+```powershell
+# 1. Собрать пакет на чистом Go (единственная точка входа упаковки; запускать в каталоге desktop/)
+cd desktop
+$env:TPMSMART_VERSION = "2.1"   # необязательно: двухсегментная версия, например 2.1 / v2.1; по умолчанию 2.0
+go run package.go -out ../build/package/win-x64   # необязательно: -arch amd64|arm64
+cd ..
 
-# 3. Запуск прямо из исходников (требуются права администратора)
-python SmartCardAPP.py
-
-# 4. Сборка
-python BuildPackage.py build      # cx_Freeze: три исполняемых файла + ресурсы
-python BuildNuitka.py             # Nuitka: build/nuitka/TPMSmartCard/
+# 2. (Необязательно) Собрать установщик Inno Setup (требуется Inno Setup 6.5+)
+powershell -File Builds\Build-Installer.ps1
 ```
 
-* Самопроверка зависимостей: `python Builds/check_imports.py`
+Состав пакета: `SmartCardAPP.exe` в корне; в `resources/`: `Config/`, `OpenSC/`, `Import/` для текущей архитектуры (с `TPMImport.exe`), `Fido/` только для x64 (`fido-go.exe` + `usbip/`, без `src/`) и `SSHCardAgent.exe`; в `licenses/`: `LICENSE`, `nsgo-LICENSE.txt`, `nsgo-NOTICE.txt`, `lucide-LICENSE.txt`. Пакеты arm64 не включают `SSHCardAgent.exe` и среду `Fido/`.
+
 * Полное руководство по разработке (запуск, сборка, подпись, CI, отладка на реальной машине): [руководство разработчика](../docs/dev-guide.md)
 * Структура кода и обязанности модулей: [архитектура](../docs/architecture.md)
 

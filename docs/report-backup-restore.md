@@ -1,10 +1,15 @@
 # TPM 虚拟智能卡「备份 / 还原」技术报告
 
+> **历史记录说明**：本报告记录的是 2026-10 月 Python 实现阶段的故障定位与真机验收证据
+> （`Module/TPMBackup.py`、`Module/DPAPI.py`、`SmartCardAPP.py` 等路径为当时的代码范围）。
+> 当前发布实现已迁移为纯 Go（`desktop/internal/backend/tsb_*.go`），本文保留作为设计与验收依据；
+> 与现状冲突之处以 `design-backup-restore.md` 和当前 Go 代码为准。
+
 | 项 | 内容 |
 |---|---|
 | 主题 | TPM 虚拟智能卡（TPM Virtual Smart Card）备份与还原（重装系统、同一颗 TPM 的场景） |
 | 状态 | **备份侧**已通过真机端到端验收；**还原侧**机制已实测成功，自动化路径待用发布构建复测一次 |
-| 代码范围 | `Module/TPMBackup.py`、`Module/DPAPI.py`（新增）、`SmartCardAPP.py`、`Config/locales/*` |
+| 代码范围 | 历史 Python 实现：`Module/TPMBackup.py`、`Module/DPAPI.py`、`SmartCardAPP.py`、`Config/locales/*` |
 | 原始过程记录 | `docs/devlog-2026-10-14-backup-restore.md`（含全部命令行证据与逐条对账） |
 
 ---

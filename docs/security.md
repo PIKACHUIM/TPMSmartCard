@@ -13,17 +13,17 @@
 | DPAPI 主密钥 | `…\Microsoft\Protect\<SID>[\User]\`（源机） | 高（可解密同账户**所有**受保护数据） |
 | 备份包 `.tsb` | 用户自选路径 | 高（**含密钥材料明文**，见 §4） |
 | 日志文件 | `%APPDATA%\TPMSmartCard\logs\` | 中（含设备与路径信息，不含 PIN/私钥原文） |
-| 云端下发取件码 | 用户持有 | 高（`Cryptography.py`：PBKDF2-SHA256 派生 + AES-256-CBC） |
+| 云端下发取件码 | 用户持有 | 高（`desktop/internal/backend/cloud_windows.go`：PBKDF2-SHA256 派生 + AES-256-CBC） |
 
 ## 2. 信任边界与权限
 
-* 工具以**管理员**身份运行（清单 `requireAdministrator`）。管理员的运行期会用到三类高权限操作：
+* 程序以 **`asInvoker`** 清单启动，**建卡 / 删卡 / 写系统目录 / DPAPI 令牌借用 / TSB 还原等敏感操作要求管理员权限**，程序会在操作前检查并提示。管理员的运行期会用到三类高权限操作：
   1. 注册 PnP 设备节点（`SetupDi` + 安装 `tpmvsc.inf`）；
   2. 读写 `%ProgramData%`、`System32\config\systemprofile` 等系统位置（TPM 密钥索引）；
   3. **借用 SYSTEM 令牌**做 DPAPI 加解密（卡片数据由服务账户写入，必须同身份操作）。
 * 因此**"能运行本工具的管理员"等价于"能操作本机 TPM 与卡片数据"** —— 这一点必须在使用说明中
   让用户知情，不要在不信任的机器上运行。
-* 首次运行需要 UAC 提权；未提权时相关功能应明确失败并提示。
+* 敏感操作需要管理员权限；未提权时相关功能应明确失败并提示，建议以管理员身份运行程序。
 
 ## 3. DPAPI 使用原则
 
@@ -64,8 +64,8 @@
 
 ## 6. 云端下发（简述）
 
-`Module/Cryptography.py` 负责"云端下发证书/密钥"的本地加解密：取件码先做规范化，
-再用 PBKDF2-SHA256 派生密钥，用 AES-256-CBC 加解密。设计要点是**密钥不经网络明文传输**，
+当前纯 Go 桌面后端（`desktop/internal/backend/cloud_windows.go`）负责"云端下发证书/密钥"的本地加解密：取件码先做规范化，
+再用 PBKDF2-SHA256 派生密钥，用 AES-256-CBC 加解密（或 X25519 交换密钥后走 AES-256-CBC）。设计要点是**密钥不经网络明文传输**，
 取件码由用户以带外方式获得。协议细节与接口约定待补文档（见 [`README.md`](README.md) 待补清单）。
 
 ## 7. 安全评审建议关注点

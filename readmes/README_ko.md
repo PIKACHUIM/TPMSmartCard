@@ -16,7 +16,7 @@ TPM 기반 가상 스마트카드는 물리 카드에 가까운 강도를 제공
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](../LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%208%2B-0078D6.svg)](#-시스템-요구-사항)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-시스템-요구-사항)
 
 🌐 [온라인 문서](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [아키텍처](../docs/architecture.md) · 💾 [백업/복원 설계](../docs/design-backup-restore.md) · 🛠️ [문제 해결](../docs/troubleshooting.md) · 🔐 [보안 모델](../docs/security.md)
 
@@ -42,7 +42,7 @@ TPM 기반 가상 스마트카드는 물리 카드에 가까운 강도를 제공
 
 ### 활용과 도구
 
-* **SSH2 로그인**: WinCryptSSHAgent와 함께 카드상 개인 키로 원격 서버에 로그인
+* **SSH2 로그인**: 내장 SSH 에이전트(OpenSSH 명명된 파이프)로 카드상 개인 키를 사용해 원격 서버에 로그인. x64 패키지에는 선택적 `resources/SSHCardAgent.exe`도 포함
 * **환경 도구**: OpenSC와 SSH 에이전트 설치·시작, TPM 상태 확인, 인증서와 공개 키 내보내기
 * **다국어 UI**: 11개 언어(简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Italiano / Português / Русский / Español)
 
@@ -61,7 +61,7 @@ TPM 기반 가상 스마트카드는 물리 카드에 가까운 강도를 제공
 > 로컬 콘솔에서 작업하거나 `mstsc /admin`으로 콘솔 세션에 연결하세요.
 
 > [!TIP]
-> 카드 읽기에 필요한 [OpenSC](https://github.com/OpenSC/OpenSC/releases) 도구는 **앱에 포함되어 있습니다**(프로그램 폴더의 `OpenSC`).
+> 카드 읽기에 필요한 [OpenSC](https://github.com/OpenSC/OpenSC/releases) 도구는 **앱에 포함되어 있습니다**(프로그램 폴더의 `resources/OpenSC`).
 > 별도 설치가 필요하지 않습니다. 설치 관리자의 시스템 전역 OpenSC 구성 요소는 선택 사항이며 다른 소프트웨어(PKCS#11 클라이언트, 물리 카드 미니드라이버 등) 전용입니다.
 
 ---
@@ -70,10 +70,12 @@ TPM 기반 가상 스마트카드는 물리 카드에 가까운 강도를 제공
 
 | 항목 | 요구 사항 |
 |---|---|
-| 운영 체제 | Windows 8 x86 / x64 이상(**관리자 권한 필요**) |
+| 운영 체제 | **Windows 10 1703(Build 15063) 이상 x64** 또는 **Windows 11 ARM64**(네이티브 arm64 패키지, **카드 생성 등에는 관리자 권한 필요**) |
 | 하드웨어 | TPM 1.2 / 2.0 이상 |
 | 시스템 구성 요소 | `tpmvscmgr`, `certutil`(Windows 기본 포함) |
-| 동봉 구성 요소 | OpenSC 도구, WinCryptSSHAgent, `Import`(.NET 인증서 가져오기 도구) |
+| 동봉 구성 요소 | `resources/`에 OpenSC 도구, `Import`(`TPMImport.exe` 포함 .NET 인증서 가져오기 도구), `Config`; SSH 에이전트는 기본 프로그램에 내장; x64 패키지에는 `resources/SSHCardAgent.exe`와 `resources/Fido/` 런타임(`fido-go.exe`, `usbip/`)도 포함; 라이선스 파일은 `licenses/` |
+
+> Windows 7 / 8 / 8.1 및 x86(32비트)은 더 이상 지원하지 않으며, Python 동결 빌드와 `-compat` 호환 패키지도 제거되었습니다.
 
 ---
 
@@ -81,33 +83,34 @@ TPM 기반 가상 스마트카드는 물리 카드에 가까운 강도를 제공
 
 | 항목 | 내용 |
 |---|---|
-| 언어 / 런타임 | Python **3.11** |
-| UI | Tkinter + ttkbootstrap(UI는 전부 코드로 구성, 레이아웃은 `Config/*.json`으로 구동) |
-| 카드 조작 | `tpmvscmgr`(생성 / 삭제 / PIN 변경) + OpenSC(카드와 인증서 읽기) + 자체 PnP / SetupAPI 계층 |
-| 백업과 복원 | 자체 `.tsb`(zip) 패키징. `Module/DPAPI.py`가 DPAPI 암복호화와 토큰 가장(借用)을 담당 |
-| 패키징 | 두 가지 파이프라인: **cx_Freeze**(정식 빌드, Inno Setup으로 설치 관리자)와 **Nuitka**(standalone 폴더) |
-| 다국어 | `Config/locales/*.json`, 11개 언어 |
+| 언어 / 런타임 | **Go 1.27.5+**, 단일 순수 Go 데스크톱 앱(`CGO_ENABLED=0`); UI는 **nsgo v0.7.0** |
+| UI | nsgo 네이티브 GUI(레이아웃·테마·문구는 `resources/Config/*.json`과 `resources/Config/locales/*.json`으로 구동) |
+| 카드 조작 | `tpmvscmgr` + OpenSC + Go 네이티브 PnP / SetupAPI / DPAPI / 암호 구현 |
+| 백업과 복원 | Go 네이티브 `.tsb`(zip) 패키징·복원과 DPAPI 암복호화 / 토큰 가장(`desktop/internal/backend/tsb_*.go`) |
+| 패키징 | 단일 진입점 `desktop/package.go`(`build/package/win-x64` 출력, arm64는 `build/package/win-arm64`) + Inno Setup 6.5+ 설치 관리자 |
+| 다국어 | `resources/Config/locales/*.json` + `resources/Config/desktop.json`, 11개 언어 |
+
+> 이 저장소는 Python에 의존하지 않는 순수 Go 단일 프로세스 구현입니다. 구 Python 코드, 테스트, 빌드 스크립트, 의존성 목록은 모두 제거되었으며 릴리스 산출물에는 Python 런타임이나 `*.py` 파일이 포함되지 않습니다.
 
 ---
 
 ## 🛠️ 개발과 빌드
 
-```bash
-# 1. Python 3.11 환경 준비(저장소에 포함된 스크립트로 venv 재생성 권장)
-powershell -File Builds\NewVenv-PY313.ps1
+요구 사항: Windows의 Go **1.27.5+**. 패키저는 출력 디렉터리가 **아직 존재하지 않아야** 합니다(재빌드 전에 이전 디렉터리를 삭제).
 
-# 2. 의존성 설치
-pip install -r requirements.txt
+```powershell
+# 1. 순수 Go 패키지 생성(유일한 패키징 진입점; desktop 디렉터리에서 실행)
+cd desktop
+$env:TPMSMART_VERSION = "2.1"   # 선택: 두 단계 버전(2.1 / v2.1 등). 생략 시 2.0
+go run package.go -out ../build/package/win-x64   # 선택: -arch amd64|arm64
+cd ..
 
-# 3. 소스에서 바로 실행(관리자 권한 필요)
-python SmartCardAPP.py
-
-# 4. 빌드
-python BuildPackage.py build      # cx_Freeze: 실행 파일 3개 + 동봉 리소스
-python BuildNuitka.py             # Nuitka: build/nuitka/TPMSmartCard/
+# 2. (선택) Inno Setup 설치 관리자 빌드(Inno Setup 6.5+ 필요)
+powershell -File Builds\Build-Installer.ps1
 ```
 
-* 의존성 자체 점검: `python Builds/check_imports.py`
+산출물 내용: 루트의 `SmartCardAPP.exe`, `resources/`의 `Config/`, `OpenSC/`, 아키텍처별 `Import/`(`TPMImport.exe` 포함), x64 전용 `Fido/`(`fido-go.exe` + `usbip/`, `src/` 제외)와 `SSHCardAgent.exe`, `licenses/`의 `LICENSE`, `nsgo-LICENSE.txt`, `nsgo-NOTICE.txt`, `lucide-LICENSE.txt`. arm64 패키지는 `SSHCardAgent.exe`와 `Fido/` 런타임을 생략합니다.
+
 * 개발 상세(실행 방법, 패키징, 서명, CI, 실기 디버깅): [개발 가이드](../docs/dev-guide.md)
 * 코드 구조와 모듈 역할: [아키텍처](../docs/architecture.md)
 

@@ -1,5 +1,7 @@
 build/
 build/*
+desktop/**/.nsgo/
+*.egg-info/
 Caches/
 Caches/*
 # 打包中间产物与产物（install.iss / 工作流生成）
@@ -20,5 +22,8 @@ docs/.vitepress/dist/
 docs/public/CNAME
 # 智能体工作区数据（不随代码分发）
 .workbuddy/
+.ai-memory/
+# 内部交付/临时资料（不随代码分发）
+.deliverables/
 # 工具链临时目录（YAML 校验等）
 ._yamlcheck/

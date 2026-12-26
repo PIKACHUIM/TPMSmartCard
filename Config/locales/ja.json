@@ -367,5 +367,12 @@
   "msg_fido_delete_fail": "FIDO2 資格情報の削除に失敗しました",
   "msg_fido_card_label": "FIDO2 で使用するカード:",
   "msg_fido_card_auto": "自動（最後に使用 / 最初のカード）",
-  "msg_fido_runtime": "デバイス側プログラム:"
+  "msg_fido_runtime": "デバイス側プログラム:",
+  "csr_mode_title": "証明書の種類",
+  "csr_mode_csr": "証明書署名要求 (CSR)",
+  "csr_mode_self": "自己署名証明書",
+  "csr_mode_tip": "CSR は CA に提出して証明書を発行してもらうためのものです。自己署名証明書はローカルで生成し .cer ファイルとして保存します。",
+  "csr_save_csr": "CSR ファイルを保存",
+  "csr_save_self": "自己署名証明書を生成して保存",
+  "msg_cloud_native": "内蔵のクラウドインポートバックエンドを直接呼び出します。バックエンドの準備ができていない場合は、実際のエラーが表示されます。"
 }

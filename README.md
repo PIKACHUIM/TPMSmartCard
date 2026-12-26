@@ -16,7 +16,7 @@ _一款在 Windows 上创建与管理 TPM 虚拟智能卡的图形化工具_
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%208%2B-0078D6.svg)](#-系统要求)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-系统要求)
 
 🌐 [在线文档](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [架构说明](docs/architecture.md) · 💾 [备份还原](docs/design-backup-restore.md) · 🛠️ [故障排查](docs/troubleshooting.md) · 🔐 [安全模型](docs/security.md)
 
@@ -60,7 +60,7 @@ _一款在 Windows 上创建与管理 TPM 虚拟智能卡的图形化工具_
 > 请到本机控制台操作，或用 `mstsc /admin` 连接到控制台会话。
 
 > [!TIP]
-> 读卡所需的 [OpenSC](https://github.com/OpenSC/OpenSC/releases) 工具**已随程序分发**（程序目录的 `OpenSC` 文件夹），
+> 读卡所需的 [OpenSC](https://github.com/OpenSC/OpenSC/releases) 工具**已随程序分发**（程序目录的 `resources/OpenSC` 文件夹），
 > 无需另外安装；安装包里的系统级 OpenSC 组件是可选项，仅供其它软件使用（PKCS#11 客户端、物理卡 minidriver 等）。
 
 ---
@@ -69,10 +69,12 @@ _一款在 Windows 上创建与管理 TPM 虚拟智能卡的图形化工具_
 
 | 项 | 要求 |
 |---|---|
-| 系统 | Windows 8 x86 / x64 或更高（**需要管理员权限**） |
+| 系统 | **Windows 10 1703（Build 15063）及以上 x64**；或 **Windows 11 ARM64**（原生 arm64 包，**建卡等操作需要管理员权限**） |
 | 硬件 | TPM 1.2 / 2.0 或更高 |
 | 系统组件 | `tpmvscmgr`、`certutil`（系统自带） |
-| 随包组件 | OpenSC 工具、`Import`（.NET 证书导入工具）；SSH 代理已内建在主程序里 |
+| 随包组件 | `resources/` 下含 OpenSC 工具、`Import`（含 `TPMImport.exe` 的 .NET 证书导入工具）与 `Config`；SSH 代理已内建在主程序里；x64 包另带 `resources/SSHCardAgent.exe` 与 `resources/Fido/` 运行期（`fido-go.exe`、`usbip/`）；许可文件在 `licenses/` |
+
+> 不再支持 Windows 7 / 8 / 8.1 与 x86（32 位），也不再提供 Python 冻结版或 `-compat` 兼容包。
 
 ---
 
@@ -80,33 +82,36 @@ _一款在 Windows 上创建与管理 TPM 虚拟智能卡的图形化工具_
 
 | 维度 | 取值 |
 |---|---|
-| 语言 / 运行时 | Python **3.13**（x64 与 arm64 线）、**3.10**（x86/低版本系统线）、**3.14**（Nuitka 线） |
-| 界面 | Tkinter + ttkbootstrap（纯代码构建界面，布局由 `Config/*.json` 驱动） |
-| 卡片操作 | `tpmvscmgr`（建卡 / 删卡 / 改 PIN）+ OpenSC（读卡与证书）+ 自研 PnP / SetupAPI 层 |
-| 备份还原 | 自研 `.tsb`（zip）打包；`Module/DPAPI.py` 负责 DPAPI 加解密与令牌借用 |
-| 打包 | 两条流水线：**cx_Freeze**（正式包，Inno Setup 出安装器）与 **Nuitka**（standalone 目录） |
-| 多语言 | `Config/locales/*.json`，11 种语言 |
+| 语言 / 运行时 | **Go 1.27.5+**，单一纯 Go 桌面程序（`CGO_ENABLED=0`）；界面使用 **nsgo v0.7.0** |
+| 界面 | nsgo 原生 GUI（布局、主题与文案由 `resources/Config/*.json`、`resources/Config/locales/*.json` 驱动） |
+| 卡片操作 | `tpmvscmgr`（建卡 / 删卡 / 改 PIN）+ OpenSC（读卡与证书）+ Go 原生 PnP / SetupAPI / DPAPI / 加密实现 |
+| 备份还原 | Go 原生实现 `.tsb`（zip）打包、还原与 DPAPI 加解密 / 令牌借用（`desktop/internal/backend/tsb_*.go`） |
+| 打包 | 唯一入口 `desktop/package.go`（输出 `build/package/win-x64`，arm64 为 `build/package/win-arm64`），Inno Setup 6.5+ 生成安装包 |
+| 多语言 | `resources/Config/locales/*.json` + `resources/Config/desktop.json`，11 种语言 |
+
+> 仓库为纯 Go 单进程实现，不依赖 Python：全部旧 Python 代码、测试、构建脚本与依赖清单均已移除，发布产物不包含 Python 运行时或任何 `*.py` 文件。
 
 ---
 
 ## 🛠️ 开发构建
 
-```bash
-# 1. 准备 Python 3.13 环境（推荐用仓库自带脚本重建 venv；x86 线用 -PythonVersion 3.10）
-powershell -File Builds\NewVenv-PY313.ps1
+要求：Go **1.27.5+**（Windows）。打包器要求输出目录**尚不存在**（重复构建请先删除旧目录）。
 
-# 2. 安装依赖
-pip install -r requirements.txt
+```powershell
+# 1. 生成纯 Go 包（唯一打包入口；在 desktop 目录执行）
+cd desktop
+$env:TPMSMART_VERSION = "2.1"   # 可选：两段版本号，如 2.1 / v2.1；省略默认 2.0
+go run package.go -out ../build/package/win-x64   # 可选：-arch amd64|arm64（arm64 用 ../build/package/win-arm64）
+cd ..
 
-# 3. 直接从源码运行（需要管理员权限）
-python SmartCardAPP.py
-
-# 4. 打包
-python BuildPackage.py build      # cx_Freeze：三个 exe + 随包资源
-python BuildNuitka.py             # Nuitka：build/nuitka/TPMSmartCard/
+# 2. （可选）编译 Inno Setup 安装包（需要 Inno Setup 6.5+）
+powershell -File Builds\Build-Installer.ps1
 ```
 
-* 依赖自查：`python Builds/check_imports.py`
+版本号始终是两段数字 `X.Y`，Git 标签带 `v`（如 `v2.1`）；`desktop/package.go` 会拒绝三段版本号。
+
+产物内容：根目录 `SmartCardAPP.exe`；`resources/` 下含 `Config/`、`OpenSC/`、按架构的 `Import/`（含 `TPMImport.exe`）、x64 的 `Fido/`（`fido-go.exe` + `usbip/`，不含 `src/`）与 `SSHCardAgent.exe`；`licenses/` 下含 `LICENSE`、`nsgo-LICENSE.txt`、`nsgo-NOTICE.txt`、`lucide-LICENSE.txt`。arm64 包省略 `SSHCardAgent.exe` 与 `Fido/` 运行期。
+
 * 完整开发说明（运行方式、打包、签名、CI、真机调试方法）：[开发与调试指南](docs/dev-guide.md)
 * 代码结构与模块职责：[架构说明](docs/architecture.md)
 
@@ -186,7 +191,7 @@ python BuildNuitka.py             # Nuitka：build/nuitka/TPMSmartCard/
 
 1. [OpenSC/OpenSC](https://github.com/OpenSC/OpenSC) —— 开源智能卡工具与中间件
 2. [Microsoft Docs: Virtual Smart Cards](https://github.com/MicrosoftDocs/windows-itpro-docs/tree/public/windows/security/identity-protection/virtual-smart-cards)
-3. [buptczq/WinCryptSSHAgent](https://github.com/buptczq/WinCryptSSHAgent) —— 内置 SSH 代理（`Module/SSHAgent.py`）的实现参考
+3. [buptczq/WinCryptSSHAgent](https://github.com/buptczq/WinCryptSSHAgent) —— 内置 SSH 代理（Go 实现）的参考
 
 
 

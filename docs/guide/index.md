@@ -32,7 +32,7 @@ TPM 虚拟智能卡 = **用主板上的 TPM 芯片冒充一张智能卡**。私�
 
 ### 场景与工具
 
-* **SSH2 登录**：配合随包分发的 WinCryptSSHAgent，用卡上私钥登录远程服务器
+* **SSH2 登录**：主程序内置 SSH 代理（OpenSSH 命名管道），用卡上私钥登录远程服务器；x64 包另附带可选的 WinCryptSSHAgent（`resources\SSHCardAgent.exe`）
 * **环境工具**：安装 / 启动 OpenSC 与 SSH 代理、检测 TPM 状态、导出证书
 * **系统设置**：主题与界面语言、开机自启与托盘、OpenSC / WinSSH 代理管理、检查更新
 * **多语言界面**：11 种语言（简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch /
@@ -90,4 +90,5 @@ TPM 虚拟智能卡 = **用主板上的 TPM 芯片冒充一张智能卡**。私�
   见 [LICENSE](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE)。
 * 参考与依赖：[OpenSC/OpenSC](https://github.com/OpenSC/OpenSC)（开源智能卡中间件）、
   [Microsoft Docs: Virtual Smart Cards](https://github.com/MicrosoftDocs/windows-itpro-docs/tree/public/windows/security/identity-protection/virtual-smart-cards)、
-  WinCryptSSHAgent（用智能卡私钥做 SSH 认证的代理）。
+  WinCryptSSHAgent（用智能卡私钥做 SSH 认证的代理；内置 Go 代理与 x64 可选组件均以其为参考）。
+* 随包附带 nsgo 与 lucide 图标的许可文件，分别见发布包 `licenses/` 中的 `nsgo-LICENSE.txt`、`nsgo-NOTICE.txt`、`lucide-LICENSE.txt`。

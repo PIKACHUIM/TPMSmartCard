@@ -7,21 +7,27 @@
 
 | 维度 | 取值 |
 |---|---|
-| 语言 / 运行时 | Python **3.13**（x64 / arm64 线）、**3.10**（x86 / 低版本系统线）、**3.14**（Nuitka 线） |
-| 界面 | Tkinter + ttkbootstrap（`pyglet` 仅用于注册字体），界面**纯代码构建**，无 `.ui` 文件 |
-| 卡片操作 | `tpmvscmgr` + OpenSC（随包）+ 自研 PnP / SetupAPI 层 + `certutil` / `certreq` |
-| Web 端 | Flask（`SmartCardWEB.py`，云端下发证书的接收端） |
-| 打包 | cx_Freeze（主用，Inno Setup 出安装器）+ Nuitka（standalone 目录） |
-| 依赖清单 | `requirements.txt`（运行）、`requirements-nuitka.txt`（追加打包依赖） |
+| 语言 / 运行时 | **Go 1.27.5+**，单一纯 Go 桌面程序（`CGO_ENABLED=0`） |
+| 界面 | **nsgo v0.7.0** 原生 GUI，布局、主题与文案由 `resources/Config/*.json`、`resources/Config/locales/*.json` 驱动 |
+| 卡片操作 | `tpmvscmgr` + OpenSC（随包）+ Go 原生 PnP / SetupAPI / DPAPI / 加密实现；证书流程调用 `certutil` / `certreq` |
+| 备份还原 | Go 原生 `.tsb`（zip）打包 / 还原、DPAPI 加解密与令牌借用（`desktop/internal/backend/tsb_*.go`） |
+| 打包 | 唯一入口 `desktop/package.go`，产物目录 `build/package/win-x64`（arm64 为 `build/package/win-arm64`）；Inno Setup 6.5+ 出安装器 |
 
 ```
-SmartCardAPP.py         GUI 主程序（入口，最大文件）
-SmartCardWEB.py         云端下发接收端（Flask）
-Module/                 核心库：卡片、读卡、备份还原、DPAPI、多语言、路径与版本
-SubApp/                 子程序：CertImport（证书导入）、MoreConfig、SystemSettings
-Config/                 界面布局与文案（*.json）、locales/*.json、图标与字体
-Builds/                 构建与真机调试脚本（ps1 / bat / py）
-.github/workflows/      CI：cx_Freeze 线、Nuitka 线、各架构
+desktop/                纯 Go 桌面程序（唯一发布实现）
+├─ main_windows.go      入口：窗口、--minimized、.tsb 参数、后台启动
+├─ internal/ui/         nsgo 界面（卡片 / 证书 / FIDO / SSH2 / 设置 / 表单）
+├─ internal/backend/    原生后端：扫描、卡片、证书、TSB、云端导入、SSH、FIDO、设置、更新
+├─ internal/startup/    开机自启、OpenSC 安装与本地化辅助
+├─ package.go           纯 Go 打包器（唯一打包入口，含资源注入与运行期复制）
+└─ packaging/           打包器集成测试
+Config/                 界面布局与文案（*.json、desktop.json）、locales、字体、图标、tsb.reg、cacert
+OpenSC/                 随包 OpenSC 工具与 MSI
+Import/                 TPMImport 运行期（顶层为 x64；arm64/ 为 arm64 宿主）
+Fido/                   x64 FIDO2 运行期（fido-go.exe、usbip/；src/ 不打包）
+install.iss             Inno Setup 安装脚本
+Builds/                 安装器 / 签名 / 校验脚本
+.github/workflows/      CI：x64 发布、arm64 发布、文档站
 docs/                   文档（含本站）
 ```
 
@@ -30,71 +36,70 @@ docs/                   文档（含本站）
 ## 2. 环境准备
 
 ```powershell
-# 1. 重建虚拟环境（x64/arm64 用 3.13；x86 或低版本系统用 -PythonVersion 3.10）
-powershell -File Builds\NewVenv-PY313.ps1
+# 1. 安装 Go 1.27.5+（确认 go version 可用）
+go version
 
-# 2. 安装依赖
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# 2. 进入 Go 桌面目录，可选下载模块
+cd desktop
+go mod download
 
-# 3. 依赖自查：第三方 import 是否都能导入、发行包是否都已写入 requirements.txt
-.\.venv\Scripts\python.exe Builds\check_imports.py
+# 3. （可选）安装 Inno Setup 6.5+ 用于编译安装包；签名需要 Windows SDK 的 signtool 与 Certum 云证书
 ```
 
-主要第三方依赖：`ttkbootstrap`、`cryptography`、`pyOpenSSL`、`Flask`、`pywin32`、`comtypes`、
-`pywinpty`、`pyglet`、`tkcalendar`、`pyperclip`、`python-dateutil`、`cx_Freeze`、`pillow`、`lief`、`babel`。
+* 当前构建与运行均不需要 Python；仓库已移除全部 Python 源码、测试、旧构建脚本与依赖清单。
 
 ## 3. 运行与自检
 
 | 目标 | 命令 | 备注 |
 |---|---|---|
-| 主程序 | `python SmartCardAPP.py` | **必须管理员**；`--minimized` 只驻留托盘 |
-| Web 端 | `python SmartCardWEB.py` | 监听 `0.0.0.0:1080`，浏览器访问 `http://127.0.0.1:1080/web/cert` |
-| 证书导入子程序 | `python SubApp/CertImport.py` | 需要管理员 |
-| 辅助配置子程序 | `python SubApp/MoreConfig.py` | `__main__` 可单独运行 |
-| 备份 / 还原自检 | `python Module/TPMBackup.py` | 含 `__main__` 自检入口 |
-| 语言包自检 | `python Module/I18n.py` | 校验 11 种语言包的加载与回退 |
+| 主程序（源码运行） | `cd desktop` 后 `go run .` | 建议以管理员身份运行终端；支持 `--minimized` 只驻留托盘、传入 `.tsb` 路径 |
+| Go 单元测试 | `cd desktop` 后 `go test ./...` | 覆盖启动、偏好、打包器及后端契约等（平台：Windows） |
+| 完整打包集成测试 | `cd desktop` 后 `$env:TPMSMART_PACKAGE_TEST="1"; go test ./packaging` | 会实际调用 `go run package.go`，较耗时 |
 
-常用环境变量：
+常用环境变量（以当前 Go 实现为准）：
 
 | 变量 | 作用 |
 |---|---|
-| `TPMSMART_HOME` | 覆盖程序根目录判定（默认取含 `Config` 的那个目录） |
+| `TPMSMART_VERSION` | 版本号注入：打包时要求两段数字（如 `2.1` / `v2.1`，默认 `2.0`）；也写入 TSB 清单工具版本 |
 | `TPMSMART_LANG` | 强制界面语言 |
-| `TPMSMART_LOCALE_DIR` | 覆盖语言包目录 |
-| `TPMSMART_VERSION` | 覆盖版本号（打包时注入） |
-| `TPMSMART_SIGN_REQUIRED` | 置 `1` 时签名失败即构建失败 |
+| `TPMSMART_HOME` | 覆盖 TSB 诊断时查找 `OpenSC\` 工具的根目录 |
+| `TPMSMART_SIGN_SKIP` / `TPMSMART_SIGN_REQUIRED` | 控制签名跳过 / 强制签名（CI 用） |
 
 ## 4. 打包与发布
 
 | 方式 | 命令 | 产物 |
 |---|---|---|
-| cx_Freeze（主用） | `python BuildPackage.py build`（管理员） | 3 个 exe（`SmartCardAPP` / `SmartCardWEB` / `CertImport`）+ 随包资源，构建结束自动调用签名脚本 |
-| 一键 bat | `Builds/BuildPackage-PY308-Win32/Win64.bat`、`Builds/BuildPackage-PY312-Win64.bat` | 同上，自动提权 |
-| Nuitka | `python BuildNuitka.py` | `build/nuitka/TPMSmartCard/`（standalone 目录，**刻意不用 `--onefile`**） |
-| 安装包 | `Builds/Build-Installer.ps1`（内部调 `iscc install.iss`） | `dist\<PackageName>-setup.exe` |
-| 签名 | `Builds/Sign-Windows.ps1` + `CertumSigning.ps1` | signtool + Certum 云签名，TSA `http://time.certum.pl`；未配置证书时优雅跳过 |
+| **纯 Go（唯一打包入口）** | `cd desktop` 后 `go run package.go -out ../build/package/win-x64`（arm64 用 `../build/package/win-arm64`，可选 `-arch amd64\|arm64`） | `build/package/win-x64/` 或 `build/package/win-arm64/`（输出目录必须不存在）；设置 `TPMSMART_VERSION` 注入版本 |
+| 安装包 | `Builds/Build-Installer.ps1`（内部调 `iscc install.iss`，需要 Inno Setup 6.5+） | `dist\<PackageName>-setup.exe`，默认 `TPMSmartCard-go-local-win10-x64-setup.exe` |
+| 签名 | `Builds/Sign-Windows.ps1` + `CertumSigning.ps1` | signtool + Certum 云签名，TSA `time.certum.pl`；未配置证书时优雅跳过，`TPMSMART_SIGN_REQUIRED=1` 时失败 |
 
-* **版本号单一来源**：`Module/Version.py` 的 `VERSION`（当前 `1.6.0`，可用 `TPMSMART_VERSION` 覆盖）；
-  `install.iss` 有环境变量兜底（`TPMSMART_VERSION` / `TPMSMART_VERSION4`）；
+* **纯 Go 打包细节**：
+  * `desktop/package.go` 在 `desktop/` 目录执行，`-out` 指定的目录**必须尚不存在**；
+  * `-arch` 支持 `amd64`（默认当前构建机架构）与 `arm64`；**不接受 `x86`**，`-compat` 会明确报错退出；
+  * 可选环境变量 `TPMSMART_VERSION` 必须是两段数字（可带 `v` 前缀，如 `2.1` / `v2.1`，默认 `2.0`），通过 `-ldflags` 注入 `tpmsmartcard/desktop/internal/backend.version`；三段版本号会被拒绝；
+  * 产物：根目录 `SmartCardAPP.exe`；`resources/` 下含 `Config/`（locales、myfont、iconer、`desktop.json`、`global.json`、`tsb.reg`、`cacert` 等全量）、`OpenSC/`、按架构的 `Import/`（含 `TPMImport.exe`）、x64 的 `Fido/`（`fido-go.exe` + `usbip/`，不含 `src/`）与 x64 的 `SSHCardAgent.exe`（存在时）；`licenses/` 下含 `LICENSE`、`nsgo-LICENSE.txt`、`nsgo-NOTICE.txt`、`lucide-LICENSE.txt`；
+  * arm64 包省略 `resources/SSHCardAgent.exe` 与 `resources/Fido/` 运行期；产物为纯 Go 单进程程序，不依赖 Python。
+* **版本号规则**：始终两段数字 `X.Y`，Git 标签带 `v`（如 `v2.1`）；安装包内部四段版本由 `install.iss` 的 `TPMSMART_VERSION4` 或默认补 `.0.0` 得到（如 `2.1.0.0`）。
+* **安装包环境变量**（`install.iss`）：`TPMSMART_VERSION`（默认 `2.0`）、`TPMSMART_VERSION4`、`TPMSMART_PACKAGENAME`（默认 `TPMSmartCard-go-local-win10-x64`）、`TPMSMART_BUILDDIR`（默认 `build\package\win-x64`）、`TPMSMART_ARCH`（`x64` / `arm64`）。
 * **CI 工作流**：
 
   | 工作流 | 触发 | 产物 |
   |---|---|---|
-  | `build-client-release.yml` | push `main` → 覆盖发布到滚动预发布 `beta`；手动触发可发正式 Release（可草稿） | 绿色版 zip + Inno 安装包；含版本唯一性校验 |
-  | `build-client-release-x86.yml` / `-arm64.yml` | 各架构线 | 对应架构的 zip 与安装包 |
-  | `build-client-nuitka.yml` | 改动 `BuildNuitka.py` / `requirements-nuitka.txt` / 该 yml | `TPMSmartCard-nuitka-beta-win64.zip` |
-  | `build-docs.yml` | 改动 `docs/**` | 文档站（GitHub Pages），见 [文档站部署](/guide/deploy-docs) |
+  | `build-client-release.yml` | push `main` → 覆盖发布到滚动预发布 `beta`；手动触发可发正式 Release（可草稿） | x64 绿色版 zip + Inno 安装包；含版本唯一性校验；Certum 签名需三个 Secrets 配齐 |
+  | `build-client-release-arm64.yml` | 改动 `desktop/**`、`Config/**` 等路径的 push `main`；手动触发可 beta / release / 仅构建 | Windows 11 ARM64 绿色版 zip + 安装包（当前不签名） |
+  | `build-docs.yml` | 改动 `docs/**` 等 | 文档站（GitHub Pages），见 [文档站部署](/guide/deploy-docs) |
+
+  > 已移除：`build-client-release-x86.yml` 与 `build-client-nuitka.yml`（x86 / Nuitka 线已取消）。
 
 ## 5. 代码约定（改代码前先看）
 
 1. **失败不得伪装成"没有"**：读不到数据要么报错、要么给出明确告警；禁止静默返回空值后当作正常继续。
-   读取类接口建议「失败返回 `None`、确实为空返回 `[]`」。
+   读取类接口建议「失败返回 `None`、确实为空返回 `[]`」（Go 侧对应区分错误与空结果）。
 2. **结果要三段可读**：结论（可执行的一句话）+ 逐条日志（过程）+ 现场诊断（可复核的事实），
    并落盘到 `%APPDATA%\TPMSmartCard\logs\`。成功的重复细节收敛成一行，失败保留完整原因。
-3. **Win32 互操作**：句柄跨函数传递前包 `c_void_p` 或声明 `argtypes`（64 位句柄按 `int` 传给 ctypes
-   会抛 `OverflowError`）；`ctypes` 的数组（如 `c_byte * 16`）不是 `bytes`，格式化前先 `bytes(...)`。
-4. **权限**：需要管理员的功能要在清单 / 入口声明，缺权限时给出明确提示而不是崩溃。
-5. **多语言**：新增界面文案必须走 `Config/locales/*.json`，键名遵循既有前缀
+3. **Win32 互操作**：统一使用 `golang.org/x/sys/windows` 的句柄与指针类型，避免把 64 位句柄或指针截断成 32 位；跨 API 传递的字节数组保持明确长度与类型。
+4. **权限**：主程序为 `asInvoker` 清单，需要管理员的功能（建卡 / 删卡 / TSB 还原等）在程序内检查权限并给出明确提示，缺权限时不能崩溃。
+5. **多语言**：新增界面文案必须走 `Config/locales/*.json`（新界面还可能涉及 `Config/desktop.json`），键名遵循既有前缀
    （`msg_*` / `b_*` / `theme_*` / `web_*`），至少同步 `zh-Hans` / `zh-Hant` / `en`。
 6. **文档同步**：行为变化同时更新 `docs/` 下对应文档；过程与证据写进 `devlog-*`。
 7. **提交信息**：`type(scope): 中文描述`（`type` 用 `feat/fix/docs/build/chore` 等）。

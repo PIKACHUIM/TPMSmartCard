@@ -1,5 +1,10 @@
 # 开发记录：TPM 虚拟智能卡「备份 / 还原」能力落地
 
+> **历史过程记录**：本文记录 2026-10-14 起早期 Python 实现阶段的逆向、实测与定位证据，
+> 其中 `Module/*.py`、`SmartCardAPP.py` 等路径属于当时的实现范围。当前发布实现已迁移为
+> 纯 Go（`desktop/internal/backend/tsb_*.go`）；本文仅作证据来源，结论以
+> `design-backup-restore.md` 与 `report-backup-restore.md` 为准。
+
 - 日期：2026-10-14
 - 范围：`Module/TPMBackup.py`、`SmartCardAPP.py`、`Config/locales/*.json`、`Config/tsb.reg`、`install.iss`、`Builds/Test-VscStoreLoss.ps1`
 - 目标：把「备份 / 还原虚拟智能卡」从"能导出一份数据"做成"换系统/文件丢失后能真的把卡片用回来"，并把能力边界讲清楚。

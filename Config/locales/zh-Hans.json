@@ -129,10 +129,10 @@
   "msg_cert_out_ft_path": "请先选择路径!\n",
   "msg_about_title": "关于本工具",
   "msg_about_about": "============================================\n              TPM Virtual Smart Card Manager\n============================================\n                   版本：v1.6.0 Jan 01. 2025\n                   作者：Pikachu Ren        \n                   许可：The MIT License    \n============================================\n 项目地址：github.com/PIKACHUIM/TPMSmartCard\n============================================\n",
-  "msg_tpm_check_text": "TPM状态",
+  "msg_tpm_check_text": "TPM 状态",
   "msg_tpm_check_done": "您的设备已启用TPM，详细信息：\n%s",
   "msg_tpm_check_fail": "您的设备未启用TPM，详细信息：\n%s",
-  "msg_tpm_check_none": "未能获取到TPM状态，详细信息：\n%s",
+  "msg_tpm_check_none": "未能获取到TPM 状态，详细信息：\n%s",
   "msg_tpm_none_act": "未检测到已启用的 TPM",
   "msg_tpm_unknown": "未知的 TPM 状态",
   "msg_need_admin": "创建/删除 TPM 虚拟智能卡需要管理员权限，请以管理员身份重新运行本程序。",
@@ -367,5 +367,12 @@
   "msg_fido_delete_fail": "删除 FIDO2 凭据失败",
   "msg_fido_card_label": "FIDO2 使用的卡片：",
   "msg_fido_card_auto": "自动（上次使用 / 第一张）",
-  "msg_fido_runtime": "设备端程序："
+  "msg_fido_runtime": "设备端程序：",
+  "csr_mode_title": "证书类型",
+  "csr_mode_csr": "证书签名请求 (CSR)",
+  "csr_mode_self": "自签名证书",
+  "csr_mode_tip": "CSR 用于提交给 CA 签发证书；自签名证书由本机直接生成并保存为 .cer 文件。",
+  "csr_save_csr": "保存 CSR 文件",
+  "csr_save_self": "生成并保存自签名证书",
+  "msg_cloud_native": "将直接调用内置云端导入后端；若后端尚未就绪，会显示实际错误信息。"
 }

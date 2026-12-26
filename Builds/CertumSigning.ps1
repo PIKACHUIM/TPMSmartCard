@@ -2,7 +2,7 @@
  Builds/CertumSigning.ps1 —— Certum 云代码签名（Certum SimplySign）公共库
  ---------------------------------------------------------------------------
  本文件只提供函数，不直接执行任何操作；由下面几个入口脚本点源加载：
-   · Builds\Sign-Windows.ps1      给文件/目录签名（cx_Freeze 产物、绿色版暂存目录…）
+   · Builds\Sign-Windows.ps1      给文件/目录签名（纯 Go 打包产物、绿色版暂存目录…）
    · Builds\Build-Installer.ps1   调用 ISCC 编译安装包，并把签名工具注入 Inno
    · Builds\Sign-SetupCertum.ps1  准备环境（装 SimplySign Desktop / 注册表 / TOTP 登录 / 校验）
 

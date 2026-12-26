@@ -12,7 +12,7 @@
 | [`report-backup-restore.md`](report-backup-restore.md) | 备份 / 还原的**技术报告**：问题背景、五个断点的根因与修复、实现清单、真机验证证据、已知边界、可复现验收步骤 | 评审、验收方 |
 | [`security.md`](security.md) | 安全模型：资产与信任边界、权限要求、DPAPI 与令牌借用、备份包明文风险与缓解、凭据与日志卫生 | 开发者、安全评审 |
 | [`troubleshooting.md`](troubleshooting.md) | 故障排查手册：症状 → 判定命令 → 结论与处理 | 使用者、支持人员 |
-| [`dev-guide.md`](dev-guide.md) | 开发与调试：环境、运行方式、自检 CLI、打包（cx_Freeze / Nuitka / Inno Setup）、签名、CI、代码约定、真机验证方法 | 开发者 |
+| [`dev-guide.md`](dev-guide.md) | 开发与调试：Go 环境、源码运行与测试、纯 Go 打包（`desktop/package.go`）/ Inno Setup 安装器、签名、CI、代码约定、真机验证方法 | 开发者 |
 | [`devlog-2026-10-14-backup-restore.md`](devlog-2026-10-14-backup-restore.md) | **早期过程记录**（现含 §1–§11，止于 2026-10-15）：逆向与实机定位的命令行证据。仅作证据来源，不作为结论；其后进展见技术报告 | 需要追溯细节的人 |
 
 根目录的
@@ -63,6 +63,5 @@
 | 文档 | 内容 |
 |---|---|
 | 用户手册 | 逐界面操作步骤、常见任务（建卡、导入证书、SSH 登录、备份还原） |
-| 发布流程 | 版本号规则、两条构建线（cx_Freeze / Nuitka）的选择、签名与 CI 触发条件、回滚方式 |
-| 云端下发协议 | `Cryptography.py` 的取件码 + PBKDF2 + AES-256-CBC 流程与接口约定 |
-| Web 端说明 | `SmartCardWEB.py` 的部署、端口、语言协商、证书缓存位置 |
+| 发布流程 | 版本号规则（两段 `X.Y`，标签 `vX.Y`）、单一 Go 打包入口 `desktop/package.go`、签名与 CI 触发条件、回滚方式 |
+| 云端下发协议 | Go 后端 `desktop/internal/backend/cloud_windows.go` 的取件码 + PBKDF2 + AES-256-CBC / X25519 交换密钥流程与接口约定 |

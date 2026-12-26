@@ -28,7 +28,7 @@ param(
     [string]$Iscc = '',
     [string[]]$IsccArgs = @(),
     [string]$SetupDir = 'dist',   # 编译产物目录（与 install.iss 的 OutputDir 一致），用于汇报签名结果
-    [string]$ImportDir = 'Import',  # Import 运行时的来源目录（32 位包传 Import\x86）
+    [string]$ImportDir = 'Import',  # Import 运行时的来源目录（arm64 包传 Import\arm64）
     [switch]$NoSign,
     [switch]$Quiet
 )
@@ -36,6 +36,62 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'CertumSigning.ps1')
+
+# 纯 Go 打包输出目录：调用方未指定时使用默认的 build\go-unified-package
+if (-not $env:TPMSMART_BUILDDIR) {
+    $env:TPMSMART_BUILDDIR = 'build\go-unified-package'
+}
+$resolvedBuildDir = if ([IO.Path]::IsPathRooted($env:TPMSMART_BUILDDIR)) {
+    $env:TPMSMART_BUILDDIR
+} else {
+    Join-Path $repoRoot $env:TPMSMART_BUILDDIR
+}
+if (-not (Test-Path -LiteralPath (Join-Path $resolvedBuildDir 'SmartCardAPP.exe'))) {
+    Write-SignLog "找不到纯 Go 打包产物：$resolvedBuildDir（请先在 desktop 目录运行 go run package.go -out ...）" 'ERROR'
+    exit 1
+}
+$env:TPMSMART_BUILDDIR = $resolvedBuildDir
+
+function Stop-RunningPackageProcesses {
+    $repo = [IO.Path]::GetFullPath($repoRoot).TrimEnd('\')
+    $build = [IO.Path]::GetFullPath($resolvedBuildDir).TrimEnd('\')
+    $roots = @($repo, $build)
+    $apps = @(Get-CimInstance Win32_Process -Filter "Name='SmartCardAPP.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            $p = $_.ExecutablePath
+            if (-not $p) { return $false }
+            $full = [IO.Path]::GetFullPath($p)
+            foreach ($r in $roots) {
+                if ($full.StartsWith($r + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+            }
+            return $false
+        })
+    if ($apps.Count -eq 0) { return }
+    $appDirs = @()
+    foreach ($app in $apps) {
+        if ($app.ExecutablePath) { $appDirs += (Split-Path -Parent $app.ExecutablePath) }
+    }
+    $fidos = @(Get-CimInstance Win32_Process -Filter "Name='fido-go.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            $p = $_.ExecutablePath
+            if (-not $p) { return $false }
+            $full = [IO.Path]::GetFullPath($p)
+            foreach ($d in $appDirs) {
+                if ($full.StartsWith($d.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+            }
+            return $false
+        })
+    $stopped = @()
+    foreach ($proc in (@($apps) + @($fidos))) {
+        try {
+            Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop
+            $stopped += "$($proc.Name)(PID $($proc.ProcessId))"
+        } catch {
+            Write-SignLog "结束运行中的 $($proc.Name)(PID $($proc.ProcessId)) 失败：$($_.Exception.Message)" 'WARN'
+        }
+    }
+    if ($stopped.Count -gt 0) {
+        Write-SignLog ("已结束正在运行的程序：" + ($stopped -join '、')) 'INFO'
+    }
+}
 
 function Find-Iscc {
     if ($Iscc -and (Test-Path -LiteralPath $Iscc)) { return (Resolve-Path -LiteralPath $Iscc).Path }
@@ -104,7 +160,7 @@ if (-not $signToolDefinition) {
 # Import\TPMImport.exe（程序会以管理员身份调用它）先签好再打包：
 # Inno 的 [Files] SignTool 参数要 6.5+，而且签名条目不压缩会撑大安装包，
 # 所以在临时目录签好、再让 install.iss 从那里取文件，安装包本身仍正常压缩。
-# -ImportDir 指定来源（32 位包用 Import\x86 指向 32 位运行时文件）。
+# -ImportDir 指定来源（arm64 包传 Import\arm64；默认仓库 Import 为 x64）。
 $importSourceDir = if ([IO.Path]::IsPathRooted($ImportDir)) { $ImportDir }
                    else { Join-Path $repoRoot $ImportDir }
 if (-not (Test-Path -LiteralPath $importSourceDir)) {
@@ -153,7 +209,7 @@ try {
     } else {
         Remove-Item Env:\TPMSMART_SIGNTOOL -ErrorAction SilentlyContinue
         # 不签名时直接让 install.iss 从调用方指定的来源目录取 Import
-        # （32 位包是 Import\x86，不设置的话会拿成 64 位的 Import 目录）
+        # （例如 arm64 传 Import\arm64，不设置的话会拿成 x64 的 Import 目录）
         $env:TPMSMART_IMPORTDIR = $importSourceDir
     }
 
@@ -162,6 +218,7 @@ try {
     $arguments += $IsccArgs
     $arguments += $issPath
 
+    Stop-RunningPackageProcesses
     Write-SignLog "运行 ISCC：$isccPath $(if ($signToolDefinition) { '(注入签名工具 /S' + $signToolName + '=…)' } else { '(不签名)' })"
     & $isccPath @arguments
     $code = $LASTEXITCODE
