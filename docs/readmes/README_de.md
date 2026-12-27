@@ -10,14 +10,14 @@ Virtuelle Smartcards auf TPM-Basis bieten eine Sicherheit, die physischen Karten
 
 Schlüssel und CSR lassen sich lokal erzeugen, Zertifikate sicher aus der Cloud bereitstellen – als Ersatz für die PIV-Nutzung physischer Karten wie YubiKey oder ePass
 
-[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](../../LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-anforderungen)
 
 🌐 [Online-Dokumentation](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [Architektur](../architecture.md) · 💾 [Entwurf Sicherung/Wiederherstellung](../design-backup-restore.md) · 🛠️ [Fehlerbehebung](../troubleshooting.md) · 🔐 [Sicherheitsmodell](../security.md)
 
-[English](README_en.md) | [简体中文](../../README.md) | [繁體中文](README_zh-Hant.md) | [日本語](README_ja.md) | [한국어](README_ko.md)<br>Deutsch | [Français](README_fr.md) | [Italiano](README_it.md) | [Português](README_pt.md) | [Русский](README_ru.md) | [Español](README_es.md)
+[English](README_en.md) | [简体中文](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/README.md) | [繁體中文](README_zh-Hant.md) | [日本語](README_ja.md) | [한국어](README_ko.md)<br>Deutsch | [Français](README_fr.md) | [Italiano](README_it.md) | [Português](README_pt.md) | [Русский](README_ru.md) | [Español](README_es.md)
 </div>
 
 ---
@@ -208,7 +208,7 @@ Weitere Hinweise:
 
 ## 📄 Lizenz
 
-Dieses Projekt steht unter der **GPL-3.0**-Lizenz. Siehe [LICENSE](../../LICENSE).
+Dieses Projekt steht unter der **GPL-3.0**-Lizenz. Siehe [LICENSE](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE).
 
 ## 🙏 Referenzierte Projekte
 

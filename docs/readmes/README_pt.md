@@ -10,14 +10,14 @@ Cartões inteligentes virtuais baseados em TPM oferecem segurança próxima à d
 
 Permite gerar chaves e CSR localmente ou distribuir certificados com segurança pela nuvem, substituindo as necessidades PIV de cartões físicos como YubiKey e ePass
 
-[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](../../LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-requisitos)
 
 🌐 [Documentação online](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [Arquitetura](../architecture.md) · 💾 [Design de backup e restauração](../design-backup-restore.md) · 🛠️ [Solução de problemas](../troubleshooting.md) · 🔐 [Modelo de segurança](../security.md)
 
-[English](README_en.md) | [简体中文](../../README.md) | [繁體中文](README_zh-Hant.md) | [日本語](README_ja.md) | [한국어](README_ko.md)<br>[Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | Português | [Русский](README_ru.md) | [Español](README_es.md)
+[English](README_en.md) | [简体中文](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/README.md) | [繁體中文](README_zh-Hant.md) | [日本語](README_ja.md) | [한국어](README_ko.md)<br>[Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | Português | [Русский](README_ru.md) | [Español](README_es.md)
 </div>
 
 ---
@@ -208,7 +208,7 @@ Outras observações:
 
 ## 📄 Licença
 
-Este projeto é distribuído sob a licença **GPL-3.0**. Consulte [LICENSE](../../LICENSE).
+Este projeto é distribuído sob a licença **GPL-3.0**. Consulte [LICENSE](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE).
 
 ## 🙏 Projetos referenciados
 

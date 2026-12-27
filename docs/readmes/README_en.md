@@ -10,14 +10,14 @@ TPM-based virtual smart cards offer security close to physical smart cards: the 
 
 Generate keys and CSRs locally, or deliver certificates securely from the cloud — a replacement for the PIV needs of physical cards such as YubiKey and ePass
 
-[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](../../LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-requirements)
 
 🌐 [Online docs](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [Architecture](../architecture.md) · 💾 [Backup & restore design](../design-backup-restore.md) · 🛠️ [Troubleshooting](../troubleshooting.md) · 🔐 [Security model](../security.md)
 
-English | [简体中文](../../README.md) | [繁體中文](README_zh-Hant.md) | [日本語](README_ja.md) | [한국어](README_ko.md)<br>[Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Português](README_pt.md) | [Русский](README_ru.md) | [Español](README_es.md)
+English | [简体中文](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/README.md) | [繁體中文](README_zh-Hant.md) | [日本語](README_ja.md) | [한국어](README_ko.md)<br>[Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Português](README_pt.md) | [Русский](README_ru.md) | [Español](README_es.md)
 </div>
 
 ---
@@ -208,7 +208,7 @@ Other notes:
 
 ## 📄 License
 
-This project is released under the **GPL-3.0** license. See [LICENSE](../../LICENSE).
+This project is released under the **GPL-3.0** license. See [LICENSE](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE).
 
 ## 🙏 Referenced projects
 

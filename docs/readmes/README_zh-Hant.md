@@ -10,14 +10,14 @@ _一款在 Windows 上建立與管理 TPM 虛擬智慧卡、憑證、FIDO2 通�
 
 支援在本機產生金鑰與 CSR，以及從雲端安全下發憑證，可替代 YubiKey、ePass 等實體卡的 PIV 需求
 
-[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](../../LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-系統需求)
 
 🌐 [線上文件](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [架構說明](../architecture.md) · 💾 [備份還原設計](../design-backup-restore.md) · 🛠️ [疑難排解](../troubleshooting.md) · 🔐 [安全模型](../security.md)
 
-[English](README_en.md) | [简体中文](../../README.md) | 繁體中文 | [日本語](README_ja.md) | [한국어](README_ko.md)<br>[Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Português](README_pt.md) | [Русский](README_ru.md) | [Español](README_es.md)
+[English](README_en.md) | [简体中文](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/README.md) | 繁體中文 | [日本語](README_ja.md) | [한국어](README_ko.md)<br>[Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Português](README_pt.md) | [Русский](README_ru.md) | [Español](README_es.md)
 </div>
 
 ---
@@ -208,7 +208,7 @@ powershell -File scripts\Build-Installer.ps1
 
 ## 📄 開源授權
 
-本專案以 **GPL-3.0** 授權條款開源，詳見 [LICENSE](../../LICENSE)。
+本專案以 **GPL-3.0** 授權條款開源，詳見 [LICENSE](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE)。
 
 ## 🙏 引用專案
 

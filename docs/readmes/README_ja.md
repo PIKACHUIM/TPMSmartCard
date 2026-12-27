@@ -10,14 +10,14 @@ TPM ベースの仮想スマートカードは物理カードに近い強度を�
 
 ローカルでの鍵と CSR の生成、クラウドからの安全な証明書配布に対応し、YubiKey や ePass などの物理カードの PIV 用途を代替できます
 
-[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](../../LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-システム要件)
 
 🌐 [オンラインドキュメント](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [アーキテクチャ](../architecture.md) · 💾 [バックアップ/復元の設計](../design-backup-restore.md) · 🛠️ [トラブルシューティング](../troubleshooting.md) · 🔐 [セキュリティモデル](../security.md)
 
-[English](README_en.md) | [简体中文](../../README.md) | [繁體中文](README_zh-Hant.md) | 日本語 | [한국어](README_ko.md)<br>[Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Português](README_pt.md) | [Русский](README_ru.md) | [Español](README_es.md)
+[English](README_en.md) | [简体中文](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/README.md) | [繁體中文](README_zh-Hant.md) | 日本語 | [한국어](README_ko.md)<br>[Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Português](README_pt.md) | [Русский](README_ru.md) | [Español](README_es.md)
 </div>
 
 ---
@@ -208,7 +208,7 @@ powershell -File scripts\Build-Installer.ps1
 
 ## 📄 ライセンス
 
-本プロジェクトは **GPL-3.0** ライセンスで公開されています。詳細は [LICENSE](../../LICENSE) を参照してください。
+本プロジェクトは **GPL-3.0** ライセンスで公開されています。詳細は [LICENSE](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE) を参照してください。
 
 ## 🙏 引用プロジェクト
 

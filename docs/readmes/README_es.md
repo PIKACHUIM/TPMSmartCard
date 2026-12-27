@@ -10,14 +10,14 @@ Las tarjetas inteligentes virtuales basadas en TPM ofrecen una seguridad cercana
 
 Permite generar claves y CSR localmente o distribuir certificados de forma segura desde la nube, sustituyendo las necesidades PIV de tarjetas físicas como YubiKey o ePass
 
-[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](../../LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE)
 [![Build](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml/badge.svg)](https://github.com/PIKACHUIM/TPMSmartCard/actions/workflows/build-client-release.yml)
 [![Release](https://img.shields.io/github/v/release/PIKACHUIM/TPMSmartCard?include_prereleases&label=release)](https://github.com/PIKACHUIM/TPMSmartCard/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6.svg)](#-requisitos)
 
 🌐 [Documentación en línea](https://pikachuim.github.io/TPMSmartCard/)  · 🧭 [Arquitectura](../architecture.md) · 💾 [Diseño de copia y restauración](../design-backup-restore.md) · 🛠️ [Solución de problemas](../troubleshooting.md) · 🔐 [Modelo de seguridad](../security.md)
 
-[English](README_en.md) | [简体中文](../../README.md) | [繁體中文](README_zh-Hant.md) | [日本語](README_ja.md) | [한국어](README_ko.md)<br>[Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Português](README_pt.md) | [Русский](README_ru.md) | Español
+[English](README_en.md) | [简体中文](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/README.md) | [繁體中文](README_zh-Hant.md) | [日本語](README_ja.md) | [한국어](README_ko.md)<br>[Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [Português](README_pt.md) | [Русский](README_ru.md) | Español
 </div>
 
 ---
@@ -208,7 +208,7 @@ Otras notas:
 
 ## 📄 Licencia
 
-Este proyecto se publica bajo la licencia **GPL-3.0**. Consulta [LICENSE](../../LICENSE).
+Este proyecto se publica bajo la licencia **GPL-3.0**. Consulta [LICENSE](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE).
 
 ## 🙏 Proyectos referenciados
 
