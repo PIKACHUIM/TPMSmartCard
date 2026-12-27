@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -1485,11 +1486,17 @@ func (c *Client) sshSettings(p Values) Result {
 		agentError,
 	}, "\n")
 	state := Values{
-		"summary":  summary,
-		"running":  sshPyBool(running),
-		"builtin":  sshPyBool(sshBuiltinEnabled()),
-		"register": sshPyBool(sshRegisterEnabled()),
-		"git":      sshPyBool(sshGitLinked()),
+		"summary":         summary,
+		"running":         sshPyBool(running),
+		"builtin":         sshPyBool(sshBuiltinEnabled()),
+		"register":        sshPyBool(sshRegisterEnabled()),
+		"git":             sshPyBool(sshGitLinked()),
+		"cert":            certText,
+		"keys":            strconv.Itoa(keys),
+		"ssh_git":         current,
+		"ssh_source":      source,
+		"authorized_keys": authorizedKeysPath(),
+		"agent_error":     agentError,
 	}
 	r := Result{State: state, Message: text}
 	if !ok {

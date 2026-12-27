@@ -30,7 +30,7 @@ func migrationTempRoot(t *testing.T) string {
 	t.Helper()
 	src := migrationRepoRoot(t)
 	root := t.TempDir()
-	locales := filepath.Join(src, "Config", "locales")
+	locales := filepath.Join(src, "resources", "Config", "locales")
 	entries, err := os.ReadDir(locales)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func migrationTempRoot(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	desktop, err := os.ReadFile(filepath.Join(src, "Config", "desktop.json"))
+	desktop, err := os.ReadFile(filepath.Join(src, "resources", "Config", "desktop.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

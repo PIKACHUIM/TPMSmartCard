@@ -51,7 +51,8 @@ func (a *App) rail() N {
 		} else if key != "" {
 			children = append(children, c.Text{Content: a.t(key), MaxLines: 1, Style: S{Color: ink, FontFamily: a.font, FontSize: 12}})
 		}
-		return ui.Press{TestID: id, Label: title, Tooltip: a.text(title, 13, a.ink), Selected: func() bool { return on }, Disabled: func() bool { return a.busy }, Style: s, OnPress: fn, Children: children}
+		// 折叠侧栏直接显示图标与短标签，不再叠加悬浮详情，避免遮挡相邻菜单项。
+		return ui.Press{TestID: id, Label: title, Selected: func() bool { return on }, Disabled: func() bool { return a.busy }, Style: s, OnPress: fn, Children: children}
 	}
 	logo := c.Image{TestID: "app-logo", Source: c.ImageSource{Data: a.logo}, Style: S{Width: c.Pt(42), Height: c.Pt(42)}}
 	var brand N = box(S{AlignItems: c.AlignCenter}, logo)

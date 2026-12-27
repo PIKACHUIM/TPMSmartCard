@@ -27,27 +27,40 @@ type App struct {
 	tray                      *c.Tray
 	config, data, settings    b.Result
 	palette
-	font                                                                 string
-	fonts                                                                map[string]string
-	page, formParent, tab, card, selected, filter                        string
-	checked                                                              map[string]bool
-	expandedFields                                                       map[string]bool
-	form                                                                 V
-	options                                                              []string
-	positions                                                            map[string]c.Point
-	busy, failed, showDetail, narrow, compact, detailsOverlay, fontError bool
-	message, detail                                                      string
-	wallpaper, logo                                                      []byte
-	wallpaperPath                                                        string
-	restorePath, restorePrompt, mismatch                                 string
-	ssh                                                                  b.Result
-	licenseOpen                                                          bool
-	licenseText                                                          string
-	sshShowSystem, sshLoaded                                             bool
-	langID                                                               uintptr
+	font                                                     string
+	fonts                                                    map[string]string
+	page, formParent, tab, card, selected, filter            string
+	checked                                                  map[string]bool
+	expandedFields                                           map[string]bool
+	form                                                     V
+	options                                                  []string
+	positions                                                map[string]c.Point
+	busy, failed, narrow, compact, detailsOverlay, fontError bool
+	message, detail, copiedField                             string
+	toasts                                                   []*toastItem
+	toastSeq                                                 int
+	wallpaper, logo                                          []byte
+	wallpaperPath                                            string
+	restorePath, restorePrompt, mismatch                     string
+	ssh                                                      b.Result
+	licenseOpen                                              bool
+	licenseText                                              string
+	sshShowSystem, sshLoaded                                 bool
+	sshFilter                                                string
+	fidoState                                                V
+	fidoLoaded, fidoLoading                                  bool
+	fidoErr                                                  string
+	fidoRefreshLoading                                       bool
+	fidoHelpOpen                                             bool
+	loading                                                  bool
+	loadStage                                                string
+	langID                                                   uintptr
 }
 
 var displayID = syscall.NewLazyDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage")
+
+// startupLoadTimeout 是整页启动载入状态的最长等待时间；超时后仍进入主界面并给出错误提示。
+var startupLoadTimeout = 30 * time.Second
 
 func (a *App) Init() error {
 	r, e := a.Call("appearance", nil)
@@ -79,7 +92,47 @@ func (a *App) t(k string) string {
 	}
 	return strings.TrimSpace(v)
 }
-func (a *App) repaint() { a.rev.Update(func(i int) int { return i + 1 }) }
+func (a *App) repaint() {
+	if a.rev == nil {
+		return
+	}
+	a.rev.Update(func(i int) int { return i + 1 })
+}
+
+// finishLoading 结束整页启动载入状态并切回正常界面；重复调用无副作用。
+func (a *App) finishLoading() {
+	if !a.loading {
+		return
+	}
+	a.loading = false
+	a.loadStage = ""
+	a.repaint()
+}
+
+func (a *App) loadingLabel() string {
+	if label := strings.TrimSpace(a.t("loading")); label != "" && label != "loading" {
+		return label
+	}
+	return "载入中…"
+}
+
+// loadingPage 渲染覆盖整个窗口内容区的启动载入页，主题、字体与透明背景跟随当前设置。
+func (a *App) loadingPage() N {
+	label := a.loadingLabel()
+	canvas := S{FlexGrow: 1, Background: a.bg, Direction: c.Row, Position: c.Relative, FontFamily: a.font}
+	if a.name == "glass" && !a.transparent() {
+		canvas.Gradients = []c.Gradient{c.LinearGradient(125, ui.Alpha(a.accent, 0.18), a.bg, ui.Alpha(a.accent, 0.1))}
+	}
+	spinner := ui.Spinner{TestID: "app-loading-spinner", Size: 44, LineWidth: 4, Tint: func() c.Color { return a.accent }, Label: label}
+	text := c.Text{TestID: "app-loading-text", Content: label, MaxLines: 2, Style: S{FontSize: 17, Color: a.ink, FontFamily: a.font, TextAlign: c.TextAlignCenter, MaxWidth: c.Pct(100), FlexShrink: c.Shrink(1)}}
+	body := c.View{TestID: "app-loading", Style: S{FlexGrow: 1, FlexBasis: c.Pt(0), MinWidth: c.Pt(0), Padding: c.All(24), AlignItems: c.AlignCenter, JustifyContent: c.JustifyCenter, Gap: 16}, Children: []N{spinner, text}}
+	layers := a.background()
+	layers = append(layers, body)
+	if toast := a.toastLayer(); toast != nil {
+		layers = append(layers, toast)
+	}
+	return box(canvas, layers...)
+}
 func (a *App) apply() {
 	a.cx.SetAppearance(a.Appearance())
 	a.applyMaterial()
@@ -114,12 +167,11 @@ func (a *App) request(m string, p V, done func(b.Result)) {
 		return
 	}
 	a.busy = true
-	// 切换侧栏或外观时保留当前结果，不插入会推动整个窗口的进度条。
+	// 切换侧栏或外观时保留当前结果与气泡，不插入会推动整个窗口的进度条。
 	if m != "appearance" {
 		a.message = ""
 		a.failed = false
 		a.detail = ""
-		a.showDetail = false
 		a.repaint()
 	}
 	args := maps.Clone(p)
@@ -134,6 +186,10 @@ func (a *App) request(m string, p V, done func(b.Result)) {
 				a.detail = r.Detail
 				a.failed = true
 				a.message = strings.TrimSpace(r.Error + "\n" + r.Message)
+				a.notify(toastError, a.t("fail"), a.message, r.Detail)
+				if a.loading && a.loadStage == m {
+					a.finishLoading()
+				}
 			} else {
 				done(r)
 			}
@@ -164,6 +220,16 @@ func (a *App) Render(cx *c.Scope) N {
 	a.logo, _ = os.ReadFile(filepath.Join(a.Root, "Config", "iconer", "icon02.png"))
 	a.fonts = map[string]string{}
 	a.positions = map[string]c.Point{}
+	a.fidoState = nil
+	a.fidoLoaded, a.fidoLoading, a.fidoErr = false, false, ""
+	a.fidoRefreshLoading = false
+	a.sshFilter = ""
+	a.loading = false
+	a.loadStage = ""
+	for len(a.toasts) > 0 {
+		a.dropToastAt(0)
+	}
+	a.toastSeq = 0
 	a.form = V{}
 	a.formParent = ""
 	a.checked = map[string]bool{}
@@ -172,6 +238,8 @@ func (a *App) Render(cx *c.Scope) N {
 	if a.Standalone {
 		a.navigate("import")
 	} else {
+		a.loading = true
+		a.loadStage = "start"
 		if w := cx.CurrentWindow(); w != nil {
 			show := func() { w.Show(); w.Focus(); a.refreshLanguage() }
 			a.tray = cx.NewTray(c.TrayOptions{Tooltip: a.t("main_text"), Icon: a.logo, OnClick: show, Menu: func() []c.MenuItem {
@@ -194,12 +262,25 @@ func (a *App) Render(cx *c.Scope) N {
 				}
 			})
 		}
+		cx.AfterFunc(startupLoadTimeout, func() {
+			if !a.loading {
+				return
+			}
+			a.busy = false
+			a.failed = true
+			a.message = a.t("loadTimeout")
+			a.finishLoading()
+			a.notify(toastError, a.t("fail"), a.message, "")
+		})
 		a.request("start", nil, func(r b.Result) {
 			if a.Backup != "" {
 				a.preview(a.Backup)
 			} else {
 				a.scan()
 				a.message = r.Message
+				if r.Message != "" {
+					a.notifyInfo(r.Message, r.Detail)
+				}
 			}
 		})
 	}
@@ -213,15 +294,31 @@ func (a *App) Render(cx *c.Scope) N {
 	cx.OnKey("down", func() { a.step(1) })
 	cx.OnKey("up", func() { a.step(-1) })
 	c.Watch(cx, cx.Env().Lifecycle, func(c.Lifecycle) { a.refreshLanguage() })
+	c.Watch(cx, cx.Env().Lifecycle, func(v c.Lifecycle) {
+		if v == c.LifecycleActive {
+			a.fidoActivated()
+		}
+	})
 	c.Watch(cx, cx.Env().LocaleSettings, func(c.LocaleSettings) { a.refreshLanguage() })
 	var check func()
 	check = func() { a.refreshLanguage(); cx.AfterFunc(4*time.Second, check) }
 	cx.AfterFunc(4*time.Second, check)
+	var fidoPoll func()
+	fidoPoll = func() {
+		if a.fidoPageActive() && !a.busy && cx.Env().Lifecycle() == c.LifecycleActive {
+			a.refreshFidoCredentials(false)
+		}
+		cx.AfterFunc(fidoPollInterval, fidoPoll)
+	}
+	cx.AfterFunc(fidoPollInterval, fidoPoll)
 	return c.Dynamic(func(cx *c.Scope) N {
 		a.rev.Get()
 		a.palette = colors(a.config.Prefs["preset"], cx.Dark())
 		if a.transparent() {
 			a.translucent(cx.Dark())
+		}
+		if a.loading {
+			return a.loadingPage()
 		}
 		w := cx.Env().Window().Width
 		a.compact = w < 760
@@ -246,11 +343,6 @@ func (a *App) Render(cx *c.Scope) N {
 				content = a.withForm(content)
 			}
 		}
-		nodes := []N{}
-		if a.busy || a.message != "" {
-			nodes = append(nodes, a.banner())
-		}
-		nodes = append(nodes, content)
 		canvas := S{FlexGrow: 1, Background: a.bg, Direction: c.Row, Position: c.Relative, FontFamily: a.font}
 		if a.name == "glass" && !a.transparent() {
 			canvas.Gradients = []c.Gradient{c.LinearGradient(125, ui.Alpha(a.accent, 0.18), a.bg, ui.Alpha(a.accent, 0.1))}
@@ -259,19 +351,25 @@ func (a *App) Render(cx *c.Scope) N {
 		if a.hasRail() {
 			layers = append(layers, a.rail())
 		}
-		layers = append(layers, grow(nodes...))
+		layers = append(layers, grow(content))
 		if a.restorePrompt != "" {
 			layers = append(layers, a.restoreDialog())
 		}
 		if a.licenseOpen {
 			layers = append(layers, a.licenseDialog())
 		}
+		if toast := a.toastLayer(); toast != nil {
+			layers = append(layers, toast)
+		}
+		if busy := a.busyPill(); busy != nil {
+			layers = append(layers, busy)
+		}
 		return box(canvas, layers...)
 	})
 }
 func isFormPage(page string) bool {
 	switch page {
-	case "create", "pin", "puk", "deleteCard", "backup", "import", "csr", "deleteItem", "clear":
+	case "create", "pin", "puk", "deleteCard", "backup", "import", "csr", "deleteItem", "clearCard":
 		return true
 	}
 	return false
@@ -284,9 +382,9 @@ func (a *App) formBase() string {
 		return a.formParent
 	}
 	switch a.page {
-	case "pin", "puk", "deleteCard", "backup":
+	case "pin", "puk", "deleteCard", "backup", "clearCard":
 		return "manage"
-	case "deleteItem", "clear":
+	case "deleteItem":
 		if a.item().Kind == "fido" {
 			return "fido"
 		}
@@ -327,6 +425,10 @@ func (a *App) navigate(page string) {
 		a.formParent = ""
 	}
 	a.page = page
+	// 切回卡片管理页时轻量刷新一次 FIDO 凭据，保证每张卡的凭据数量与最新存储一致。
+	if !a.loading && (page == "" || page == "manage") && !isFormPage(page) {
+		a.refreshFidoCredentials(true)
+	}
 	if page == "certificate" && !returning {
 		a.expandedFields = map[string]bool{}
 	}
@@ -393,15 +495,23 @@ func (a *App) refresh() {
 			}
 		})
 	} else if a.hasRail() && a.restorePrompt == "" {
-		a.scan()
+		a.scanThen(func() {
+			if a.page == "fido" {
+				a.loadFidoStatus()
+			}
+		})
 	}
 }
 func (a *App) scan() { a.scanThen(nil) }
 func (a *App) scanThen(done func()) {
+	if a.loading {
+		a.loadStage = "scan"
+	}
 	a.request("scan", nil, func(r b.Result) {
 		a.data = r
 		if r.Message != "" {
 			a.message = r.Message
+			a.notifyInfo(r.Message, r.Detail)
 		}
 		if a.filter != "all" && a.filter != "other" && a.cardByID(strings.TrimPrefix(a.filter, "card:")).ID == "" {
 			a.filter = "all"
@@ -419,29 +529,8 @@ func (a *App) scanThen(done func()) {
 		if done != nil {
 			done()
 		}
+		a.finishLoading()
 	})
-}
-func (a *App) banner() N {
-	color := a.accent
-	if a.failed {
-		color = a.danger
-	}
-	txt := a.message
-	if a.busy {
-		txt = a.t("working")
-	}
-	parts := []N{grow(a.text(txt, 14, color))}
-	if !a.busy {
-		if a.detail != "" {
-			parts = append(parts, a.btn("details", func() { a.showDetail = !a.showDetail; a.repaint() }))
-		}
-		parts = append(parts, a.btn("msg_set_close", func() { a.message = ""; a.repaint() }))
-	}
-	body := []N{row(parts...)}
-	if a.showDetail {
-		body = append(body, a.text(a.detail, 13, a.sub))
-	}
-	return c.Scroll{Style: S{MaxHeight: c.Pt(180), Background: a.paper}, Children: []N{box(S{Padding: c.Symmetric(10, 20), Gap: 8}, body...)}}
 }
 func box(s S, n ...N) N { return c.View{Style: s, Children: n} }
 func grow(n ...N) N {
@@ -511,8 +600,26 @@ func (a *App) pair(label, value string) N {
 }
 func (a *App) format(k string, v ...any) string { return fmt.Sprintf(a.t(k), v...) }
 func (a *App) copy(text string) {
-	a.cx.SetClipboard(text)
+	if a.cx != nil {
+		a.cx.SetClipboard(text)
+	}
 	a.message = a.t("copied")
 	a.failed = false
-	a.repaint()
+	a.detail = ""
+	a.notify(toastSuccess, a.t("copied"), "", "")
+}
+
+// copyField copies one detail field and briefly marks its copy button as done.
+func (a *App) copyField(key, text string) {
+	a.copiedField = key
+	a.copy(text)
+	if a.cx == nil {
+		return
+	}
+	a.cx.AfterFunc(1500*time.Millisecond, func() {
+		if a.copiedField == key {
+			a.copiedField = ""
+			a.repaint()
+		}
+	})
 }

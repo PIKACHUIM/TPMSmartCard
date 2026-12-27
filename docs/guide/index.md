@@ -1,9 +1,9 @@
 # 项目介绍
 
 **TPM 虚拟智能卡管理器（TPM Virtual Smartcard Manager）** 是一款运行在 Windows 上的图形化工具，
-用来**创建与管理 TPM 虚拟智能卡**（TPM Virtual Smart Card），并管理卡上的 X.509 证书与密钥。
+用来**创建与管理 TPM 虚拟智能卡**（TPM Virtual Smart Card），并管理卡上的 X.509 证书、FIDO2 通行密钥与 SSH2 登录。
 
-它把"建卡 → 生成 / 导入证书 → 用卡（SSH 登录）→ 备份与还原"这条原本需要一堆命令行与文档的链路，
+它把"建卡 → 生成 / 导入证书 → 用卡（SSH 登录 / FIDO2 通行密钥）→ 备份与还原"这条原本需要一堆命令行与文档的链路，
 收敛到一个界面里；底层直接用 Windows 自带能力（`tpmvscmgr`、`certutil`、TPM 硬件）与随包分发的
 [OpenSC](https://github.com/OpenSC/OpenSC) 工具，不引入额外的服务或驱动。
 
@@ -16,27 +16,31 @@ TPM 虚拟智能卡 = **用主板上的 TPM 芯片冒充一张智能卡**。私�
 
 ## 它能做什么
 
-### 卡片与凭据
+### 卡片与证书
 
-* **虚拟智能卡**：创建、删除卡片，修改 PIN、重置 PIN（PUK）、设置管理密钥（Admin Key）
-* **证书与密钥**：导入、删除、查看 X.509 证书与卡上密钥对象，查看证书链与密钥用途
+* **虚拟 / 物理智能卡管理**：创建、删除卡片，修改 PIN、重置 PIN（PUK）、设置管理密钥（Admin Key）；默认列表视图，可切换卡片视图并记忆偏好；卡片条目与卡片视图显示「证书 N」「凭据 N」徽章，卡片详情显示 FIDO 凭据数量与「清空该卡凭据」按钮（0 条时禁用）；卡片详情与字段复制、状态 / 密码策略标签、TSB 还原按钮与整卡备份
+* **证书管理**：证书列表与详情、过期红橙绿徽章、密钥 / 摘要 / 签名算法与用途解析、全字段复制、创建 CSR / CSR 导入、导出证书、系统证书查看器、PFX / P7B 证书导入
 * **生成与下发**：本地生成密钥 + CSR（`certreq`）后签发；或从云端安全下发私钥 / 证书
-  （PBKDF2 派生 + AES-256-CBC，取件码带外传递）
+  （取件码走 PBKDF2-HMAC-SHA256 派生 + AES-256-CBC，或 X25519 交换密钥 + AES-256-CBC，取件码带外传递）
+
+### FIDO2 与 SSH2
+
+* **FIDO2 通行密钥**：虚拟智能卡凭据管理 / 单条删除（清空入口在卡片详情），FIDO 环境状态与管理，驱动状态检测，选卡 + PIN 注册窗口；直接使用 Windows 安全中心原生 PIN 认证（无自定义 PIN 输入框）；FIDO 凭据页自动刷新
+* **SSH2 管理**：可注册证书列表、按智能卡筛选、启用注册 SSH 服务开关、复制公钥、显示系统证书、SSH 设置 / 重新加载；SSH 登录设置页有状态徽章、证书 / 可用密钥指标卡、可复制的 Git ssh / authorized_keys 信息行与分组开关；主程序内置 SSH 代理（OpenSSH 命名管道），x64 包另附带可选的 WinCryptSSHAgent（`resources\SSHCardAgent.exe`）
 
 ### 备份与还原
 
 * **整卡备份**：把一张卡的**五个组成部分**完整打包成 `.tsb`（卡片数据目录 + 设备注册表 +
   TPM 密钥索引 + 设备属性 + DPAPI 明文），详见 [备份与还原](/guide/backup)
-* **同 TPM 还原**：重装系统后可在**同一颗 TPM** 上还原（换机器 / 换 TPM / 删除过卡片都不行）
+* **同 TPM 还原**：重装系统后可在**同一颗 TPM** 上还原（换机器 / 换 TPM / 删除过卡片都不行）；确认框为结构化警告（警告图标 + 标题 + 要点列表 + 确认勾选）
 * **还原诊断**：还原后自动判定「设备节点 / 读卡器 / DPAPI」三层状态，给出可执行的结论与日志
 
-### 场景与工具
+### 设置与体验
 
-* **SSH2 登录**：主程序内置 SSH 代理（OpenSSH 命名管道），用卡上私钥登录远程服务器；x64 包另附带可选的 WinCryptSSHAgent（`resources\SSHCardAgent.exe`）
-* **环境工具**：安装 / 启动 OpenSC 与 SSH 代理、检测 TPM 状态、导出证书
-* **系统设置**：主题与界面语言、开机自启与托盘、OpenSC / WinSSH 代理管理、检查更新
-* **多语言界面**：11 种语言（简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch /
-  Français / Italiano / Português / Русский / Español）
+* **语言外观**：11 种语言，浅色 / 暗色 / 透明模式，系统默认 / 更纱黑体 / Maple Mono CN 字体（默认跟随系统）
+* **启动设置**：开机自动启动本程序（Windows 服务，不弹 UAC）、开机自动启动 WinSSH 代理、开机自动启动 FIDO 服务（默认关闭；最高权限登录计划任务 `TPMSmartCardFido` 自动加载内置 FIDO runtime / 注册 USB/IP 虚拟设备，无 UAC）；OpenSC 安装与本地化
+* **设置页**：SSH 登录、TPM 状态、FIDO 环境（状态徽章 + 4 项指标卡 + 日志复制 + 选项卡片 + 可折叠故障排查）、关于软件（Logo 左置 / 版本 / 作者 / 核心功能 / 主页 / 开源许可查看器，许可标题居中）
+* **界面体验**：卡片 / 证书 / FIDO / SSH2 四页支持列表与卡片视图切换并记忆偏好（默认列表）；启动全页载入；严格单实例；管理员权限运行；默认窗口 1600×960；侧边栏折叠 / 展开正常，导航项不再悬浮显示详情；消息改为右下角可复制悬浮气泡通知（短消息 5 秒自动消失、悬停暂停，警告 / 错误 / 长消息常驻，带复制 / 关闭）
 
 ## 和物理智能卡、普通软件证书比
 
@@ -73,7 +77,7 @@ TPM 虚拟智能卡 = **用主板上的 TPM 芯片冒充一张智能卡**。私�
 | [工作原理](/guide/principles) | 虚拟智能卡由哪几部分组成、工具是怎么操作系统的、私钥为什么不可导出 |
 | [硬件与软件要求](/guide/requirements) | 系统版本、TPM、权限、系统组件、网络与场景限制 |
 | [安装方式](/guide/install) | 安装包 / 绿色版 / 源码运行 / 卸载 / 首次启动检查 |
-| [智能卡管理](/guide/usage-cards) | 建卡、改 PIN、重置 PIN、删除卡、卡片详情 |
+| [卡片管理](/guide/usage-cards) | 建卡、改 PIN、重置 PIN、删除卡、卡片详情、列表 / 卡片视图 |
 | [证书与密钥管理](/guide/usage-certs) | 导入 PFX / CER、生成 CSR、导出证书、删除密钥、云端下发 |
 | [SSH2 登录](/guide/ssh) | 用卡上私钥登录远程服务器 |
 | [备份与还原](/guide/backup) | `.tsb` 里有什么、还原前提、三层判定 |
@@ -90,5 +94,5 @@ TPM 虚拟智能卡 = **用主板上的 TPM 芯片冒充一张智能卡**。私�
   见 [LICENSE](https://github.com/PIKACHUIM/TPMSmartCard/blob/main/LICENSE)。
 * 参考与依赖：[OpenSC/OpenSC](https://github.com/OpenSC/OpenSC)（开源智能卡中间件）、
   [Microsoft Docs: Virtual Smart Cards](https://github.com/MicrosoftDocs/windows-itpro-docs/tree/public/windows/security/identity-protection/virtual-smart-cards)、
-  WinCryptSSHAgent（用智能卡私钥做 SSH 认证的代理；内置 Go 代理与 x64 可选组件均以其为参考）。
+  WinCryptSSHAgent（用智能卡私钥做 SSH 认证的代理；内置 Go 代理与 x64 可选组件均以其为参考，现已由程序内置代理取代常规用法）。
 * 随包附带 nsgo 与 lucide 图标的许可文件，分别见发布包 `licenses/` 中的 `nsgo-LICENSE.txt`、`nsgo-NOTICE.txt`、`lucide-LICENSE.txt`。

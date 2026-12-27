@@ -72,9 +72,9 @@ Go 桌面代码位于 `desktop/`：
 
 ## 5. 界面与配置驱动
 
-* 技术栈：**Go + nsgo** 原生 GUI；界面由 `resources/Config/` 下的 JSON 驱动布局、文案、主题与字体。
+* 技术栈：**Go + nsgo** 原生 GUI；界面由 Go 代码实现，文案与配置来自 `resources/Config/`（`locales/*.json`、`desktop.json`、`global.json` 等）。
 * `resources/Config/locales/*.json` 保存 11 种语言；`resources/Config/desktop.json` 保存桌面版新增文案与覆盖项；
-  `resources/Config/tables.json`、`frames.json`、`button.json`、`labels.json`、`cncode.json`、`themes.json` 等为旧界面布局与主题数据（部分字段仍被桌面界面与配置读取）。
+  旧 ttkbootstrap 时代的布局与主题 JSON（`tables.json`、`frames.json`、`button.json`、`labels.json`、`cncode.json`、`themes.json`）已清理。
 * 资源：`resources/Config/iconer/*`、`resources/Config/myfont/*`、`resources/Config/cacert/*`。
 * 旧 Python Web 参考端及其 `templates/`、`static/` 资源已随 Python 代码一并移除。
 
@@ -136,24 +136,24 @@ Go 桌面代码位于 `desktop/`：
 * **版本号**：始终两段数字 `X.Y`，Git 标签带 `v`（如 `v2.1`）。打包器读取 `TPMSMART_VERSION`（可带 `v` 前缀，省略默认 `2.0`）
   并以 `-ldflags -X .../backend.version=X.Y` 注入；`install.iss` 使用 `TPMSMART_VERSION` / `TPMSMART_VERSION4`
   （四段版本默认由 `X.Y` 补 `.0.0` 得到）。
-* **唯一打包入口**：`desktop/package.go`，在 `desktop` 目录运行 `go run package.go -out ../build/package/win-x64`
-  （可选 `-arch amd64|arm64`，arm64 输出目录为 `../build/package/win-arm64`；输出目录必须不存在）。产物包含：
+* **唯一打包入口**：`desktop/package.go`，在 `desktop` 目录运行 `go run package.go -out ../artifacts/package/win-x64`
+  （可选 `-arch amd64|arm64`，arm64 输出目录为 `../artifacts/package/win-arm64`；输出目录必须不存在）。产物包含：
 
 | 产物 | 说明 |
 |---|---|
 | `SmartCardAPP.exe` | 根目录：纯 Go + nsgo 主程序（含图标与清单资源） |
 | `resources/Config/` | 完整配置目录（locales、myfont、iconer、`desktop.json`、`global.json`、`tsb.reg`、`cacert` 等） |
 | `resources/OpenSC/` | 随包 OpenSC 工具与 MSI |
-| `resources/Import/` | 当前架构的 `TPMImport.exe` 及 DLL/JSON 运行期（arm64 取 `Import/arm64`） |
+| `resources/Import/` | 当前架构的 `TPMImport.exe` 及 DLL/JSON 运行期（arm64 取 `resources/Import/arm64`） |
 | `resources/Fido/` | **仅 x64**：`fido-go.exe` + `usbip/`（不含 `src/`） |
 | `resources/SSHCardAgent.exe` | **仅 x64**（仓库存在时）：可选外挂 SSH 代理 |
 | `licenses/` | 许可文件：`LICENSE`、`nsgo-LICENSE.txt`、`nsgo-NOTICE.txt`、`lucide-LICENSE.txt` |
 
   纯 Go 单进程产物，不依赖 Python。arm64 包省略 `resources/SSHCardAgent.exe` 与 `resources/Fido/`。
 
-* **安装包**：`install.iss`（Inno Setup 6.5+，`MinVersion=10.0.15063`），由 `Builds/Build-Installer.ps1` 编译；
-  产物默认 `dist\TPMSmartCard-v<版本>-winnt-x64-setup.exe`（如 `TPMSmartCard-v2.0-winnt-x64-setup.exe`；arm64 通过 `TPMSMART_ARCH=arm64` 切换）。
-* **签名**：`Builds/Sign-Windows.ps1` + `CertumSigning.ps1`（signtool + Certum 云签名，TSA `time.certum.pl`）；
+* **安装包**：`install.iss`（Inno Setup 6.5+，`MinVersion=10.0.15063`），由 `scripts/Build-Installer.ps1` 编译；
+  产物默认 `release\TPMSmartCard-v<版本>-winnt-x64-setup.exe`（如 `TPMSmartCard-v2.0-winnt-x64-setup.exe`；arm64 通过 `TPMSMART_ARCH=arm64` 切换）。
+* **签名**：`scripts/Sign-Windows.ps1` + `CertumSigning.ps1`（signtool + Certum 云签名，TSA `time.certum.pl`）；
   未配置证书时优雅跳过，`TPMSMART_SIGN_REQUIRED=1` 时失败。
 * **CI**：
   * `build-client-release.yml`：x64 绿色版 zip + Inno 安装包（push `main` → 滚动 `beta`；手动触发可发正式 Release，标签 `vX.Y`）；
@@ -168,7 +168,7 @@ Go 桌面代码位于 `desktop/`：
 2. **诊断要能落地**：备份 / 还原结果必须同时给出「结论 + 逐条日志 + 现场诊断」并落盘到日志文件，
    保证 GUI 下也能看到失败在哪一步。
 3. **Win32 句柄与指针**：统一使用 `golang.org/x/sys/windows` 的句柄与指针类型，避免把 64 位句柄或指针截断成 32 位（历史实现曾因此触发 `OverflowError`）。
-4. **权限**：主程序为 `asInvoker` 清单；涉及设备节点注册、`ProgramData` 写入、DPAPI 令牌借用、建卡/删卡/还原等操作在程序内校验管理员权限并给出明确提示。
+4. **权限**：主程序为 `requireAdministrator` 清单，正常启动由 Windows 请求管理员权限；开机自启由 Windows 服务（`TPMSmartCardAutoStart`）在登录会话中拉起 GUI，不弹 UAC。涉及设备节点注册、`ProgramData` 写入、DPAPI 令牌借用、建卡/删卡/还原等操作仍在程序内校验管理员权限。
 5. **系统限制要写进使用说明**：建卡 / 删卡不能在任何远程会话（RDP / Terminal Services）里执行。
 
 ## 11. 已知的结构性待办

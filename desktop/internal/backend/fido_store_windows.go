@@ -904,14 +904,43 @@ func (s *fidoStore) hasPinVerifier() bool {
 	return fidoStoreTruthy(s.data["pin_verifier"])
 }
 
+// fidoPinVerifierVersion 标记当前 CTAP2 pinHash 校验材料格式；旧自定义 PIN 框
+// 写入的记录没有该字段，视为 legacy（内容兼容，仅在首次成功时升级，不匹配时失效）。
+const fidoPinVerifierVersion = 2
+
 func (s *fidoStore) setPinVerifier(pin string) error {
 	sum := sha256.Sum256([]byte(pin))
 	blob, outer := fidoStoreWrapOuter(sum[:16])
 	s.data["pin_verifier"] = map[string]any{
-		"algo":  "sha256-16",
-		"outer": outer,
-		"data":  fidoStoreB64Encode(blob),
+		"version": json.Number(strconv.Itoa(fidoPinVerifierVersion)),
+		"algo":    "sha256-16",
+		"outer":   outer,
+		"data":    fidoStoreB64Encode(blob),
 	}
+	_, err := s.save()
+	return err
+}
+
+// pinVerifierLegacy 判断现有 pin_verifier 是否缺少版本标记（旧流程写入）。
+func (s *fidoStore) pinVerifierLegacy() bool {
+	record := fidoStoreMap(s.data["pin_verifier"])
+	if record == nil {
+		return false
+	}
+	value, ok := record["version"]
+	if !ok || value == nil {
+		return true
+	}
+	return fidoStoreInt(value, 0) < fidoPinVerifierVersion
+}
+
+// upgradePinVerifier 在旧 verifier 验证成功后补写版本号，避免下次再走兼容分支。
+func (s *fidoStore) upgradePinVerifier() error {
+	record := fidoStoreMap(s.data["pin_verifier"])
+	if record == nil {
+		return nil
+	}
+	record["version"] = json.Number(strconv.Itoa(fidoPinVerifierVersion))
 	_, err := s.save()
 	return err
 }
@@ -952,6 +981,35 @@ func (s *fidoStore) clearPinVerifier() error {
 		return err
 	}
 	return nil
+}
+
+// pinRetries 读取持久化的本机 PIN 重试计数；字段缺失按默认 8 次处理。
+func (s *fidoStore) pinRetries() int {
+	value, ok := s.data["pin_retries"]
+	if !ok || value == nil {
+		return fidoDefaultPINRetry
+	}
+	retries := fidoStoreInt(value, fidoDefaultPINRetry)
+	if retries < 0 {
+		retries = 0
+	}
+	if retries > fidoDefaultPINRetry {
+		retries = fidoDefaultPINRetry
+	}
+	return retries
+}
+
+// setPinRetries 持久化 PIN 重试计数，避免重启服务后本地锁定被重置。
+func (s *fidoStore) setPinRetries(retries int) error {
+	if retries < 0 {
+		retries = 0
+	}
+	if retries > fidoDefaultPINRetry {
+		retries = fidoDefaultPINRetry
+	}
+	s.data["pin_retries"] = json.Number(strconv.Itoa(retries))
+	_, err := s.save()
+	return err
 }
 
 // ---- 凭据加解密 ----------------------------------------------------------- //
@@ -1568,6 +1626,8 @@ func fidoListCards() []fidoCardSummary {
 type fidoCredentialRow struct {
 	CardKey         string `json:"card_key"`
 	Card            string `json:"card"`
+	CardGUID        string `json:"card_guid,omitempty"`
+	CardSerial      string `json:"card_serial,omitempty"`
 	UUID            string `json:"uuid"`
 	RPID            string `json:"rp_id"`
 	RPName          string `json:"rp_name"`
@@ -1585,6 +1645,9 @@ func fidoListCredentials() []fidoCredentialRow {
 	rows := []fidoCredentialRow{}
 	for _, store := range fidoListStores() {
 		cardName := store.displayName()
+		card := store.card()
+		cardGUID := fidoStoreString(card["guid"])
+		cardSerial := fidoStoreString(card["serial"])
 		for _, raw := range store.credentials() {
 			entry := fidoStoreMap(raw)
 			if entry == nil {
@@ -1594,6 +1657,8 @@ func fidoListCredentials() []fidoCredentialRow {
 			row := fidoCredentialRow{
 				CardKey:    store.key,
 				Card:       cardName,
+				CardGUID:   cardGUID,
+				CardSerial: cardSerial,
 				UUID:       fidoStoreString(entry["uuid"]),
 				CreatedAt:  fidoStoreString(entry["created_at"]),
 				LastUsedAt: fidoStoreString(entry["last_used_at"]),
@@ -1643,6 +1708,41 @@ func fidoDeleteCredentialByID(cardKey, credentialID string) (bool, error) {
 		return false, nil
 	}
 	return store.deleteCredentialByID(credentialID)
+}
+
+// fidoFindCardKey 按卡片名称、序列号（扫描得到的 card_uuid）或 GUID 找到已有凭据库。
+// 扫描页和 FIDO 服务使用不同的标识来源，因此按优先级逐项匹配，避免写死某一种字段。
+func fidoFindCardKey(name, serial, guid string) string {
+	normName := strings.ToLower(strings.TrimSpace(name))
+	normSerial := strings.ToLower(strings.TrimSpace(serial))
+	normGUID := strings.ToLower(strings.Trim(strings.TrimSpace(guid), "{}"))
+	if normName == "" && normSerial == "" && normGUID == "" {
+		return ""
+	}
+	bestKey, bestScore := "", 0
+	for _, store := range fidoListStores() {
+		card := store.card()
+		score := 0
+		storeGUID := strings.ToLower(strings.Trim(strings.TrimSpace(fidoStoreString(card["guid"])), "{}"))
+		storeSerial := strings.ToLower(strings.TrimSpace(fidoStoreString(card["serial"])))
+		if normGUID != "" && storeGUID != "" && normGUID == storeGUID {
+			score = 4
+		}
+		if normSerial != "" && storeSerial != "" && normSerial == storeSerial && score < 3 {
+			score = 3
+		}
+		if score == 0 && normName != "" {
+			if storeName := strings.ToLower(strings.TrimSpace(fidoStoreString(card["name"]))); storeName == normName {
+				score = 2
+			} else if display := strings.ToLower(strings.TrimSpace(store.displayName())); display == normName {
+				score = 2
+			}
+		}
+		if score > bestScore {
+			bestKey, bestScore = store.key, score
+		}
+	}
+	return bestKey
 }
 
 // fidoClearCredentials 清空整张卡的凭据，返回清空前的条数。

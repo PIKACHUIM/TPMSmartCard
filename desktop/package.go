@@ -4,7 +4,7 @@
 //
 // 在 desktop 目录运行：
 //
-//	go run package.go -out ../build/package/win-x64
+//	go run package.go -out ../artifacts/package/win-x64
 //
 // 可选环境变量 TPMSMART_VERSION（两段版本号，如 2.1 或 v2.1）会通过 ldflags
 // 注入到桌面后端；不设置时默认 2.0。
@@ -26,26 +26,12 @@ import (
 
 	"golang.org/x/sys/windows"
 	"tpmsmartcard/desktop/internal/procguard"
+	"tpmsmartcard/desktop/internal/winmanifest"
 )
 
 const defaultVersion = "2.0"
 
 var twoPartVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
-
-const manifestTemplate = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="TPMSmartCard.Desktop" version="%s" processorArchitecture="*"/>
-  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
-    <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
-  </requestedPrivileges></security></trustInfo>
-  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application>
-    <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
-  </application></compatibility>
-  <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
-    <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
-    <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2,PerMonitor</dpiAwareness>
-  </windowsSettings></application>
-</assembly>`
 
 // normalizeVersion 接受两段版本号 X.Y（允许 v 前缀），返回不带 v 的 X.Y。
 func normalizeVersion(raw string) (string, error) {
@@ -66,7 +52,7 @@ func version4(v string) string {
 }
 
 func injectResources(file, icon, version string) error {
-	ico, err := os.ReadFile(filepath.Join("..", "Config", "iconer", icon))
+	ico, err := os.ReadFile(filepath.Join("..", "resources", "Config", "iconer", icon))
 	if err != nil {
 		return err
 	}
@@ -103,7 +89,7 @@ func injectResources(file, icon, version string) error {
 		}
 		return nil
 	}
-	if err := put(24, 1, []byte(fmt.Sprintf(manifestTemplate, version4(version)))); err != nil {
+	if err := put(24, 1, winmanifest.Render(version4(version))); err != nil {
 		return err
 	}
 	group := append([]byte{}, ico[:6]...)
@@ -155,7 +141,7 @@ func copyDir(src, dest string) error {
 
 // copyImportRuntime 只复制当前架构的 TPMImport 顶层运行时文件（不复制源码/其他架构目录）。
 func copyImportRuntime(out, arch string) error {
-	src := filepath.Join("..", "Import")
+	src := filepath.Join("..", "resources", "Import")
 	switch arch {
 	case "amd64":
 	case "arm64":
@@ -188,7 +174,7 @@ func copyFidoRuntime(out, arch string) error {
 	if arch != "amd64" {
 		return nil
 	}
-	src := filepath.Join("..", "Fido")
+	src := filepath.Join("..", "resources", "Fido")
 	if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -213,7 +199,7 @@ func copySSHAgent(out, arch string) error {
 	if arch != "amd64" {
 		return nil
 	}
-	src := filepath.Join("..", "SSHCardAgent.exe")
+	src := filepath.Join("..", "resources", "SSHCardAgent.exe")
 	if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -289,10 +275,10 @@ func build(out, arch string) error {
 
 	// 配置目录完整随包（locales / myfont / iconer / desktop.json / global.json / tsb.reg / cacert 等）。
 	resOut := filepath.Join(out, "resources")
-	if err := copyDir(filepath.Join("..", "Config"), filepath.Join(resOut, "Config")); err != nil {
+	if err := copyDir(filepath.Join("..", "resources", "Config"), filepath.Join(resOut, "Config")); err != nil {
 		return err
 	}
-	if err := copyDir(filepath.Join("..", "OpenSC"), filepath.Join(resOut, "OpenSC")); err != nil {
+	if err := copyDir(filepath.Join("..", "resources", "OpenSC"), filepath.Join(resOut, "OpenSC")); err != nil {
 		return err
 	}
 	if err := copyImportRuntime(out, arch); err != nil {

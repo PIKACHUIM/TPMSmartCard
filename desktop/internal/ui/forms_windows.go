@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"github.com/nsgo-dev/nsgo/base"
 	c "github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	"maps"
 	"path/filepath"
@@ -41,7 +42,13 @@ func (a *App) pick(types ...string) N {
 		})
 	})
 }
-func (a *App) warn(msg string) { a.failed = true; a.message = a.t(msg); a.repaint() }
+func (a *App) warn(msg string) {
+	body := a.t(msg)
+	a.failed = true
+	a.message = body
+	a.detail = ""
+	a.notify(toastWarning, a.t("warn"), body, "")
+}
 func (a *App) pickRestore() {
 	a.cx.PickFiles(c.PickFilesOptions{Types: []string{".tsb"}, Title: a.t("msg_rec_dir"), TypesName: a.t("msg_dlg_tsb_files")}, func(files []c.File, err error) {
 		if err != nil {
@@ -54,7 +61,15 @@ func (a *App) pickRestore() {
 	})
 }
 func (a *App) preview(path string) {
-	a.request("preview", V{"path": path}, func(r b.Result) { a.restorePath = path; a.restorePrompt = r.Message; a.mismatch = r.Challenge })
+	if a.loading {
+		a.loadStage = "preview"
+	}
+	a.request("preview", V{"path": path}, func(r b.Result) {
+		a.restorePath = path
+		a.restorePrompt = r.Message
+		a.mismatch = r.Challenge
+		a.finishLoading()
+	})
 }
 func (a *App) cancelRestore() {
 	a.restorePath = ""
@@ -66,13 +81,6 @@ func (a *App) cancelRestore() {
 	}
 }
 func (a *App) restoreDialog() N {
-	if a.NativeOnly {
-		return ui.Dialog{TestID: "tsb-preview", Open: func() bool { return a.restorePrompt != "" }, OnOpenChange: func(open bool, _ base.Reason) {
-			if !open && a.restorePrompt != "" {
-				a.cancelRestore()
-			}
-		}, Title: filepath.Base(a.restorePath), TitleStyle: S{FontFamily: a.font}, Style: S{Width: c.Pt(440), Background: a.paper, CornerRadius: a.radius}, Children: []N{a.text(a.restorePrompt, 14, a.ink)}, Footer: []N{a.btn("msg_set_close", a.cancelRestore)}}
-	}
 	second := a.mismatch != "" && a.restorePrompt == a.mismatch
 	accept := func() {
 		if a.mismatch != "" && !second {
@@ -90,29 +98,43 @@ func (a *App) restoreDialog() N {
 		a.perform("restore", args)
 	}
 	confirm := a.primary("msg_confirm", accept)
-	ink := a.ink
 	if second {
 		confirm = a.button("second", a.t("msg_rec_title"), "danger", accept)
-		ink = a.danger
 	}
+	fileCard := a.dangerTargetCard(lucide.Archive, "TSB", filepath.Base(a.restorePath), "")
+	prompt := a.promptCallout(a.restorePrompt, second)
+	content := c.Scroll{Style: S{MaxHeight: c.Pt(400), FlexShrink: c.Shrink(1)}, Children: []N{box(S{Gap: 10}, fileCard, prompt)}}
 	return ui.Dialog{TestID: "restore-dialog", Open: func() bool { return a.restorePrompt != "" }, OnOpenChange: func(open bool, _ base.Reason) {
 		if !open && a.restorePrompt != "" {
 			a.cancelRestore()
 		}
-	}, Title: a.t("msg_rec_title"), TitleStyle: S{FontFamily: a.font}, Style: S{Width: c.Pt(480), Background: a.paper, CornerRadius: a.radius}, Children: []N{a.note(filepath.Base(a.restorePath)), a.text(a.restorePrompt, 14, ink)}, Footer: []N{a.btn("msg_cancel", a.cancelRestore), confirm}}
+	}, Title: a.t("msg_rec_title"), TitleStyle: S{FontFamily: a.font, FontWeight: c.FontWeightSemibold}, Style: S{Width: c.Pt(500), Background: a.paper, CornerRadius: a.radius, BorderWidth: 1, BorderColor: a.line},
+		Children: []N{content},
+		Footer:   []N{a.btn("msg_cancel", a.cancelRestore), confirm}}
 }
 func (a *App) perform(method string, p V) {
 	p = maps.Clone(p)
+	if method == "clearCard" {
+		method = "clear"
+		p["scope"] = "card"
+	}
 	p["card"] = a.card
 	p["uuid"] = a.current().Fields["card_uuid"]
-	if p["id"] == "" {
+	if p["scope"] == "card" {
+		if strings.TrimSpace(p["card_name"]) == "" {
+			p["card_name"] = a.current().Name
+		}
+		p["id"] = ""
+	} else if p["id"] == "" {
 		p["id"] = a.selected
 	}
 	if method == "deleteItem" || method == "clear" || method == "public" || method == "sshOn" || method == "sshOff" || method == "view" || method == "export" {
-		for _, it := range a.data.Items {
-			if it.ID == p["id"] {
-				p["card"] = it.Card
-				break
+		if p["scope"] != "card" {
+			for _, it := range a.data.Items {
+				if it.ID == p["id"] {
+					p["card"] = it.Card
+					break
+				}
 			}
 		}
 	}
@@ -127,7 +149,9 @@ func (a *App) perform(method string, p V) {
 		if method != "export" && method != "backup" && !a.Standalone {
 			switch method {
 			case "deleteItem", "clear":
-				if a.item().Kind == "fido" {
+				if method == "clear" && p["scope"] == "card" {
+					a.navigate("manage")
+				} else if a.item().Kind == "fido" {
 					a.openList("fido", a.filter)
 				} else {
 					a.openList("certificates", a.filter)
@@ -141,6 +165,9 @@ func (a *App) perform(method string, p V) {
 			a.scanThen(func() {
 				if a.page == "ssh" {
 					a.loadSSHCatalog()
+				}
+				if method == "clear" && p["scope"] == "card" {
+					a.refreshFidoCredentials(true)
 				}
 			})
 		} else if method == "backup" {
@@ -156,6 +183,7 @@ func (a *App) perform(method string, p V) {
 			a.message = strings.TrimSpace(a.message + " · " + p["path"])
 		}
 		a.detail = r.Detail
+		a.notifyResult(a.message, r.Detail)
 	})
 }
 func (a *App) toggle(id, label string) N {
@@ -176,8 +204,35 @@ func (a *App) radio(k string, values ...string) N {
 	}
 	return wrap(nodes...)
 }
+func (a *App) backupFileName(card b.Item) string {
+	name := strings.TrimSpace(card.Name)
+	var clean strings.Builder
+	for _, r := range name {
+		if strings.ContainsRune(`\/:*?"<>|`, r) {
+			r = '_'
+		}
+		clean.WriteRune(r)
+	}
+	runes := []rune(clean.String())
+	if len(runes) > 60 {
+		runes = runes[:60]
+	}
+	name = string(runes)
+	if name == "" {
+		name = "card"
+	}
+	uid := strings.TrimSpace(card.Summary)
+	if uid == "" {
+		uid = strings.TrimSpace(card.Fields["card_list"])
+	}
+	if uid == "" {
+		return name + ".tsb"
+	}
+	return name + "-" + uid + ".tsb"
+}
+
 func (a *App) formTitleKey() string {
-	return map[string]string{"create": "msg_new_tpm_card", "pin": "msg_pass_change_tx", "puk": "msg_pass_resets_tx", "deleteCard": "b_del", "deleteItem": "msg_remove", "backup": "msg_bak_title", "import": "msg_import", "csr": "msg_create_csr", "clear": "msg_fido_clear"}[a.page]
+	return map[string]string{"create": "msg_new_tpm_card", "pin": "msg_pass_change_tx", "puk": "msg_pass_resets_tx", "deleteCard": "b_del", "deleteItem": "msg_remove", "backup": "msg_bak_title", "import": "msg_import", "csr": "msg_create_csr", "clear": "msg_fido_clear", "clearCard": "msg_fido_clear"}[a.page]
 }
 func (a *App) csrSelf() bool {
 	return a.form["mode"] == "self" || a.form["self"] == "1"
@@ -201,21 +256,79 @@ func (a *App) formTitle() string {
 	}
 	return a.t(a.formTitleKey())
 }
-func (a *App) formBody() []N {
+
+// dangerFormBody 统一渲染删除/清空等危险操作的结构化确认内容。
+func (a *App) dangerFormBody() []N {
 	card := a.current()
 	it := a.item()
 	p := a.form
+	var target N
+	var title, desc, confirmLabel, actionLabel string
+	var points []string
+	switch a.page {
+	case "deleteCard":
+		meta := "#" + card.Summary
+		if card.Fields["card_uuid"] != "" {
+			meta += " · " + card.Fields["card_uuid"]
+		}
+		target = a.dangerTargetCard(lucide.CreditCard, a.t("msg_card"), card.Name, meta)
+		title, desc = a.t("delete_card_warning_title"), a.t("delete_card_warning_desc")
+		points = []string{a.t("delete_risk_access"), a.t("delete_risk_irreversible"), a.t("delete_card_risk_key"), a.t("delete_card_risk_backup")}
+		confirmLabel = a.format("delete_cert_checks", a.t("msg_card"))
+		actionLabel = a.t("b_del")
+	case "deleteItem":
+		if it.Kind == "fido" {
+			meta := it.Summary
+			if cardName := it.Fields["msg_fido_cred_card"]; cardName != "" {
+				if meta != "" {
+					meta += " · "
+				}
+				meta += cardName
+			}
+			target = a.dangerTargetCard(lucide.KeyRound, a.t("msg_fido_type"), it.Name, meta)
+			title, desc = a.t("delete_fido_warning_title"), a.t("delete_fido_warning_desc")
+			confirmLabel = a.format("delete_cert_checks", a.t("msg_fido_type"))
+		} else {
+			target = a.dangerTargetCard(lucide.FileBadge, a.t("msg_cert"), it.Name, it.Fields["cert_guid"])
+			title, desc = a.t("delete_cert_warning_title"), a.t("delete_cert_warning_desc")
+			points = []string{a.t("delete_risk_access"), a.t("delete_risk_irreversible")}
+			confirmLabel = a.format("delete_cert_checks", a.t("msg_cert"))
+		}
+		actionLabel = a.t("msg_remove")
+	case "clearCard":
+		count := a.fidoCountForCard(card)
+		target = a.dangerTargetCard(lucide.CreditCard, a.t("msg_card"), card.Name, "#"+card.Summary)
+		title, desc = a.t("clear_fido_warning_title"), a.t("clear_fido_warning_desc")
+		points = []string{a.format("clear_fido_warning_count", count), a.t("delete_risk_irreversible")}
+		confirmLabel = a.t("clear_fido_checks")
+		actionLabel = a.t("msg_fido_clear")
+	}
+	nodes := []N{target, a.warningCallout(title, desc, points), a.confirmCheck("confirmed", confirmLabel)}
+	var fn func()
+	if p["confirmed"] == "1" {
+		fn = func() { a.perform(a.page, p) }
+	}
+	nodes = append(nodes, a.dangerFooter(a.back, actionLabel, fn))
+	return nodes
+}
+
+func (a *App) formBody() []N {
+	if a.page == "deleteCard" || a.page == "deleteItem" || a.page == "clearCard" {
+		return a.dangerFormBody()
+	}
+	card := a.current()
+	p := a.form
 	nodes := []N{}
-	if (a.page == "deleteItem" || a.page == "clear") && it.Card != "" {
-		nodes = append(nodes, row(chip(false), a.text(it.Card, 16, a.ink)))
-	} else if card.ID != "" && a.page != "create" && a.page != "deleteItem" && a.page != "clear" && a.page != "import" && a.page != "csr" {
+	if card.ID != "" && a.page != "create" && a.page != "import" && a.page != "csr" {
 		nodes = append(nodes, row(chip(false), a.text(card.Name, 16, a.ink)))
 	}
 	submit := func() { a.perform(a.page, p) }
 	switch a.page {
 	case "create":
 		nodes = append(nodes, a.field("name", "card_name", false), a.field("pin", "PIN  ·  8–15", true), a.field("confirm", a.t("msg_confirm")+" PIN", true), a.toggle("nopuk", a.t("msg_disable")+" PUK"))
-		if p["nopuk"] != "1" {
+		if p["nopuk"] == "1" {
+			nodes = append(nodes, a.noticeCallout(lucide.TriangleAlert, a.t("msg_ban_puk_warn")))
+		} else {
 			nodes = append(nodes, a.field("puk", "PUK  ·  16", true))
 		}
 		nodes = append(nodes, a.field("admin", a.t("mag_admin_key")+"  ·  48", true), wrap(a.btn("mag_random_new", func() { buf := make([]byte, 24); rand.Read(buf); p["admin"] = hex.EncodeToString(buf); a.repaint() }), a.toggle("reveal", "b_sys")), a.note("keep"))
@@ -249,32 +362,12 @@ func (a *App) formBody() []N {
 			}
 			submit()
 		}))
-	case "deleteCard", "deleteItem", "clear":
-		kind, target := a.t("msg_card"), card.Name
-		warning := a.t("delete_cert_detail")
-		if a.page == "deleteCard" {
-			warning += "\n" + a.t("delete_card_backup")
-		} else {
-			kind = a.t("msg_cert")
-			target = it.Name + "\n" + it.Fields["cert_guid"]
-			if it.Kind == "fido" {
-				kind = a.t("msg_fido_type")
-				target = it.Name + "  " + it.Summary
-				warning = a.t("msg_fido_confirm_delete")
-			}
-			if a.page == "clear" {
-				target = it.Card
-				warning = a.t("msg_fido_confirm_clear")
-			}
-		}
-		nodes = append(nodes, a.text(a.format("delete_cert_titles", kind, target), 16, a.danger), a.note(warning), a.toggle("confirmed", a.format("delete_cert_checks", kind)))
-		var fn func()
-		if p["confirmed"] == "1" {
-			fn = submit
-		}
-		nodes = append(nodes, wrap(a.btn("msg_cancel", a.back), a.button("remove", a.t("msg_remove"), "danger", fn)))
 	case "backup":
-		nodes = append(nodes, a.note("msg_bak_dir"), a.primary("msg_dlg_save_as", func() { a.save("TPM-"+card.Summary+".tsb", func(path string) { a.perform("backup", V{"path": path}) }) }))
+		if card.ID == "" {
+			nodes = append(nodes, a.note("msg_bak_select"))
+		} else {
+			nodes = append(nodes, a.note("msg_bak_dir"), a.primary("msg_dlg_save_as", func() { a.save(a.backupFileName(card), func(path string) { a.perform("backup", V{"path": path}) }) }))
+		}
 	case "import":
 		nodes = append(nodes, a.importForm()...)
 	case "csr":

@@ -73,7 +73,6 @@ type fidoService struct {
 	lastError string
 
 	pin             *fidoPinProtocol
-	pinRetries      int
 	cardsCache      []fidoCardIdentity
 	cardsCacheStamp time.Time
 	pinCard         string
@@ -88,9 +87,8 @@ type fidoService struct {
 
 func newFidoService(root string) *fidoService {
 	return &fidoService{
-		runtime:    newFidoRuntime(root),
-		pin:        newFidoPinProtocol(),
-		pinRetries: fidoDefaultPINRetry,
+		runtime: newFidoRuntime(root),
+		pin:     newFidoPinProtocol(),
 	}
 }
 
@@ -329,17 +327,18 @@ func fidoPinVerdict(code int, text, pin string) string {
 		return "locked"
 	}
 	if strings.Contains(lowered, "verification failed") || strings.Contains(lowered, "not satisfied") ||
-		strings.Contains(lowered, "incorrect") {
+		strings.Contains(lowered, "incorrect") || strings.Contains(lowered, "wrong pin") {
 		return "wrong"
-	}
-	if code == 0 && (strings.Contains(lowered, "succed") || strings.Contains(lowered, "verified")) {
-		return "ok"
 	}
 	if strings.Contains(lowered, "please enter pin") || strings.Contains(lowered, "pin:") {
 		return "retry"
 	}
 	if code == 0 {
-		return "ok"
+		if strings.Contains(lowered, "verified") || strings.Contains(lowered, "succeed") {
+			return "ok"
+		}
+		// 0 退出但没有成功标记时不敢当作通过，避免任意 PIN 被接受。
+		return "error"
 	}
 	return "error"
 }
@@ -495,6 +494,7 @@ func (s *fidoService) loginLocked(cardUUID, pin string) int {
 		s.log("登录失败：保存本机解锁副本出错: " + err.Error())
 		return 0x7F
 	}
+	s.resetPinRetriesLocked(store)
 	s.bindSessionLocked(card, store, master)
 	s.pinCard = card.Name
 	s.uvCard = card.Name
@@ -529,18 +529,19 @@ func (s *fidoService) pinVerifyActionLocked(action string, payload any) fidoCTAP
 	if !ok {
 		return fidoCTAPPinVerifyState{Status: "not_set", Message: "没有可用的 TPM 虚拟卡"}
 	}
+	s.pinCard = card.Name
 	store := s.storeOfLocked(card, true)
 	if store == nil {
 		return fidoCTAPPinVerifyState{Status: "not_set", Message: "找不到卡片对应的凭据库"}
 	}
 	switch action {
 	case "retries":
+		retries := store.pinRetries()
+		if retries <= 0 {
+			return fidoCTAPPinVerifyState{Status: "locked", Message: "PIN 已锁定"}
+		}
 		if !store.hasPinVerifier() {
 			return fidoCTAPPinVerifyState{Status: "not_set"}
-		}
-		retries := s.pinRetries
-		if retries < 1 {
-			retries = 1
 		}
 		return fidoCTAPPinVerifyState{Status: "ok", Retries: retries}
 	case "set_pin":
@@ -553,23 +554,47 @@ func (s *fidoService) pinVerifyActionLocked(action string, payload any) fidoCTAP
 	return fidoCTAPPinVerifyState{Status: "not_set"}
 }
 
+func (s *fidoService) decrementPinRetriesLocked(store *fidoStore) int {
+	retries := store.pinRetries() - 1
+	if retries < 0 {
+		retries = 0
+	}
+	if err := store.setPinRetries(retries); err != nil {
+		s.log("保存 PIN 重试计数失败: " + err.Error())
+	}
+	return retries
+}
+
+func (s *fidoService) resetPinRetriesLocked(store *fidoStore) {
+	if err := store.setPinRetries(fidoDefaultPINRetry); err != nil {
+		s.log("复位 PIN 重试计数失败: " + err.Error())
+	}
+}
+
 func (s *fidoService) clientpinSetPINLocked(card fidoCardIdentity, store *fidoStore, pin string) fidoCTAPPinVerifyState {
+	if store.hasPinVerifier() {
+		return fidoCTAPPinVerifyState{Status: "not_allowed", Message: "PIN 已设置；修改卡片 PIN 请在主程序进行"}
+	}
+	if store.pinRetries() <= 0 {
+		return fidoCTAPPinVerifyState{Status: "locked", Message: "PIN 尝试次数已用尽，请先在主程序验证卡片 PIN 或修改一次 PIN"}
+	}
 	if pin == "" {
 		return fidoCTAPPinVerifyState{Status: "wrong", Message: "PIN 不能为空"}
 	}
 	state, text := s.verifyPinLocked(card.Reader, pin)
 	if state == "locked" {
-		s.pinRetries = 0
+		_ = store.setPinRetries(0)
 		s.log("clientPIN：卡片 PIN 已锁定")
 		return fidoCTAPPinVerifyState{Status: "locked", Message: "PIN 已锁定，请先用 PUK 解锁"}
 	}
+	if state == "error" {
+		s.log("clientPIN：卡片 PIN 校验工具失败：" + fidoTruncateRunes(text, 200))
+		return fidoCTAPPinVerifyState{Status: "error", Message: fidoTruncateRunes(text, 120)}
+	}
 	if state != "ok" {
-		s.pinRetries--
-		if s.pinRetries < 0 {
-			s.pinRetries = 0
-		}
+		retries := s.decrementPinRetriesLocked(store)
 		s.log(fmt.Sprintf("clientPIN：卡片 PIN 校验未通过（%s）：%s", state, fidoTruncateRunes(text, 200)))
-		if s.pinRetries <= 0 {
+		if retries <= 0 {
 			return fidoCTAPPinVerifyState{Status: "locked", Message: fidoTruncateRunes(text, 120)}
 		}
 		return fidoCTAPPinVerifyState{Status: "wrong", Message: fidoTruncateRunes(text, 120)}
@@ -579,10 +604,14 @@ func (s *fidoService) clientpinSetPINLocked(card fidoCardIdentity, store *fidoSt
 		s.log("clientPIN：PIN 正确但凭据库解不开（PIN 与库不匹配）")
 		return fidoCTAPPinVerifyState{Status: "wrong", Message: "PIN 与凭据库不匹配"}
 	}
-	_ = store.setPinVerifier(pin)
+	if err := store.setPinVerifier(pin); err != nil {
+		s.log("clientPIN：保存 PIN 校验材料失败: " + err.Error())
+		return fidoCTAPPinVerifyState{Status: "error", Message: "保存 PIN 校验材料失败"}
+	}
 	_ = store.rememberMaster(master)
 	s.bindSessionLocked(card, store, master)
-	s.pinRetries = fidoDefaultPINRetry
+	s.pinCard = card.Name
+	s.resetPinRetriesLocked(store)
 	s.log("clientPIN：卡片校验通过，已记录 PIN 校验材料（" + card.Name + "）")
 	return fidoCTAPPinVerifyState{Status: "ok", Retries: fidoDefaultPINRetry}
 }
@@ -592,16 +621,33 @@ func (s *fidoService) clientpinTokenLocked(card fidoCardIdentity, store *fidoSto
 		s.log("clientPIN：本机还没有 PIN 校验材料，需要平台重新设置 PIN")
 		return fidoCTAPPinVerifyState{Status: "not_set"}
 	}
-	if !store.checkPinVerifier(digest) {
-		s.pinRetries--
-		if s.pinRetries < 0 {
-			s.pinRetries = 0
+	if store.pinRetries() <= 0 {
+		if s.pin != nil {
+			s.pin.dropToken()
 		}
-		s.log(fmt.Sprintf("clientPIN：PIN 哈希不匹配（本机记录剩余 %d 次）", s.pinRetries))
-		if s.pinRetries <= 0 {
+		return fidoCTAPPinVerifyState{Status: "locked", Message: "PIN 已锁定"}
+	}
+	if !store.checkPinVerifier(digest) {
+		if store.pinVerifierLegacy() {
+			// 旧版自定义 PIN 框写入的 verifier 虽使用相同 sha256-16 格式，但若与
+			// 当前平台 PIN 对不上，不能继续消耗重试直到锁卡：直接失效并让平台
+			// 走 setPIN 重新建立（setPIN 仍由 OpenSC 校验卡片 PIN）。
+			_ = store.clearPinVerifier()
+			if s.pin != nil {
+				s.pin.dropToken()
+			}
+			s.log("clientPIN：旧版 PIN 校验材料不匹配，已失效并等待平台重新设置 PIN")
+			return fidoCTAPPinVerifyState{Status: "not_set", Message: "旧版 PIN 校验材料已失效"}
+		}
+		retries := s.decrementPinRetriesLocked(store)
+		if s.pin != nil {
+			s.pin.dropToken()
+		}
+		s.log(fmt.Sprintf("clientPIN：PIN 哈希不匹配（本机记录剩余 %d 次）", retries))
+		if retries <= 0 {
 			return fidoCTAPPinVerifyState{Status: "locked", Message: "PIN 连续错误"}
 		}
-		return fidoCTAPPinVerifyState{Status: "wrong", Message: "PIN 不正确", Retries: s.pinRetries}
+		return fidoCTAPPinVerifyState{Status: "wrong", Message: "PIN 不正确", Retries: retries}
 	}
 	master := store.recoverMaster()
 	if len(master) == 0 {
@@ -617,7 +663,13 @@ func (s *fidoService) clientpinTokenLocked(card fidoCardIdentity, store *fidoSto
 		session.master = master
 		s.touchSessionLocked()
 	}
-	s.pinRetries = fidoDefaultPINRetry
+	s.pinCard = card.Name
+	if store.pinVerifierLegacy() {
+		if err := store.upgradePinVerifier(); err != nil {
+			s.log("升级 PIN 校验材料版本失败: " + err.Error())
+		}
+	}
+	s.resetPinRetriesLocked(store)
 	return fidoCTAPPinVerifyState{Status: "ok", Retries: fidoDefaultPINRetry}
 }
 
@@ -735,7 +787,10 @@ func (s *fidoService) cardForRequestLocked(command byte, cbor []byte) (fidoCardI
 		}
 	}
 	store := s.storeOfLocked(card, false)
-	needBind := store != nil && len(store.credentials()) > 0 && !store.bound()
+	// 缺少完整本机 PIN 材料（新卡、空库或还原/换机后缺 guard / pin_verifier）时
+	// 不能直接拿旧会话处理：clientpin 模式返回 PIN_REQUIRED 交给 Windows 安全
+	// 对话框（平台据此走 getRetries / setPIN / getPinToken）。
+	needBind := store == nil || !store.bound() || !store.hasPinVerifier()
 	return card, needBind, true
 }
 
@@ -750,7 +805,7 @@ func (s *fidoService) dialogCardsLocked() []map[string]any {
 
 func (s *fidoService) askUserLocked(reason string) map[string]any {
 	if reason != "" {
-		s.log("要求用户选卡并输入 PIN（builtin 模式）：" + reason)
+		s.log("要求用户选卡并输入 PIN：" + reason)
 	}
 	return map[string]any{
 		"rv": fidoCTAPStatusPINRequired,
@@ -759,19 +814,6 @@ func (s *fidoService) askUserLocked(reason string) map[string]any {
 			"cards":        s.dialogCardsLocked(),
 		},
 	}
-}
-
-func (s *fidoService) pinRequiredLocked(clientPIN bool, reason string) map[string]any {
-	if clientPIN {
-		if reason != "" {
-			s.log("需要 PIN，交回平台对话框：" + reason)
-		}
-		return map[string]any{
-			"rv":   fidoCTAPStatusPINRequired,
-			"data": map[string]any{"platform_pin": true},
-		}
-	}
-	return s.askUserLocked(reason)
 }
 
 func (s *fidoService) handleCTAPLocked(ipcCmd int, body map[string]any) map[string]any {
@@ -801,15 +843,45 @@ func (s *fidoService) handleCTAPLocked(ipcCmd int, body map[string]any) map[stri
 	if hasCard {
 		s.pinCard = card.Name
 	}
-	if needPIN && s.sessionLocked() == nil {
-		reason := "没有可用卡片"
-		if hasCard {
-			reason = card.Name
+	if needPIN {
+		if clientPIN {
+			if s.pin != nil {
+				s.pin.dropToken()
+			}
+			// clientPIN 模式下 PIN 只能由 Windows 安全中心对话框收集；
+			// 返回 platform_pin=true 让 fido-go 直接把 0x36 交给平台，
+			// 绝不再弹 fido-go 自带对话框（否则会出现两个 PIN 输入框）。
+			return map[string]any{
+				"rv":   fidoCTAPStatusPINRequired,
+				"data": map[string]any{"platform_pin": true},
+			}
 		}
-		return s.pinRequiredLocked(clientPIN, reason)
+		if s.sessionLocked() == nil {
+			reason := "没有可用卡片"
+			if hasCard {
+				reason = card.Name
+			}
+			return s.askUserLocked(reason)
+		}
 	}
-	uvOK := clientPIN && hasCard && s.uvCard == card.Name && s.runtime.now().Before(s.uvUntil)
-	return s.runCTAPLocked(command, cbor, clientPIN, mode, uvOK)
+	// 会话属于另一张卡时，不能拿旧会话的密钥处理当前请求：交回平台重新
+	// 走 clientPIN（或弹选卡），避免跨卡使用错误凭据库。
+	if session := s.sessionLocked(); session != nil && hasCard && session.card.Name != card.Name {
+		if clientPIN {
+			if s.pin != nil {
+				s.pin.dropToken()
+			}
+			if s.pinCard == "" {
+				s.pinCard = card.Name
+			}
+			return map[string]any{
+				"rv":   fidoCTAPStatusPINRequired,
+				"data": map[string]any{"platform_pin": true},
+			}
+		}
+	}
+	// 任何情况下都要求 MC/GA 携带并校验 pinUvAuthParam，不因最近登录过而跳过。
+	return s.runCTAPLocked(command, cbor, clientPIN, mode, false)
 }
 
 func (s *fidoService) runCTAPLocked(command byte, cbor []byte, clientPIN bool, mode string, uvOK bool) map[string]any {
@@ -837,13 +909,13 @@ func (s *fidoService) runCTAPLocked(command byte, cbor []byte, clientPIN bool, m
 		}
 	}
 	if fidoCTAPIsPinRequired(err) {
-		return map[string]any{
-			"rv": fidoCTAPStatusPINRequired,
-			"data": map[string]any{
-				"platform_pin": clientPIN,
-				"cards":        s.dialogCardsLocked(),
-			},
+		if clientPIN {
+			return map[string]any{
+				"rv":   fidoCTAPStatusPINRequired,
+				"data": map[string]any{"platform_pin": true},
+			}
 		}
+		return s.askUserLocked("")
 	}
 	if code, ok := fidoCTAPStatusCode(err); ok {
 		s.log(fmt.Sprintf("CTAP 命令 0x%02X 失败（0x%02X）: %s", command, code, err))
@@ -1434,6 +1506,19 @@ func (s *fidoService) rewrapAfterPinChange(cardName, oldPIN, newPIN string) (boo
 		return false, "找不到卡片的凭据库"
 	}
 	if len(store.credentials()) == 0 {
+		// 即使还没有凭据，也把卡片 PIN 同步为 FIDO PIN 校验材料：这样在平台
+		// 不发送 setPIN 的机器上，用户改一次卡片 PIN 即可建立 verifier。
+		master, err := store.masterKey(newPIN)
+		if err != nil {
+			return false, "PIN 已修改，但初始化 FIDO2 校验材料失败：" + err.Error()
+		}
+		if err := store.rememberMaster(master); err != nil {
+			return false, "PIN 已修改，但保存 FIDO2 解锁副本失败：" + err.Error()
+		}
+		if err := store.setPinVerifier(newPIN); err != nil {
+			return false, "PIN 已修改，但保存 FIDO2 PIN 校验材料失败：" + err.Error()
+		}
+		s.resetPinRetriesLocked(store)
 		return true, "该卡没有 FIDO2 凭据，无需处理"
 	}
 	oldMaster, err := store.masterKey(oldPIN)
@@ -1463,6 +1548,17 @@ func (s *fidoService) rewrapAfterUnblock(cardName, newPIN string) (bool, string)
 		return false, "找不到卡片的凭据库"
 	}
 	if len(store.credentials()) == 0 {
+		master, err := store.masterKey(newPIN)
+		if err != nil {
+			return false, "FIDO2 校验材料初始化失败：" + err.Error()
+		}
+		if err := store.rememberMaster(master); err != nil {
+			return false, "FIDO2 解锁副本保存失败：" + err.Error()
+		}
+		if err := store.setPinVerifier(newPIN); err != nil {
+			return false, "FIDO2 PIN 校验材料保存失败：" + err.Error()
+		}
+		s.resetPinRetriesLocked(store)
 		return true, "该卡没有 FIDO2 凭据，无需处理"
 	}
 	oldMaster := store.recoverMaster()
@@ -1570,12 +1666,24 @@ func (s *fidoService) settingsAction(p Values, labels Values) Result {
 		labels["msg_fido_runtime"] + info.ClientPINText,
 		labels["msg_fido_check"] + ": " + checkText,
 	}, "\n")
+	ready := info.Device && info.Service
 	state := Values{
-		"running": fidoBoolText(info.Service && info.Process),
-		"auto":    fidoBoolText(settings.Enabled),
-		"mode":    mode,
-		"card":    settings.ActiveCard,
-		"summary": summary,
+		"running":      fidoBoolText(info.Service && info.Process),
+		"auto":         fidoBoolText(settings.Enabled),
+		"autostart":    fidoBoolText(settings.Autostart),
+		"mode":         mode,
+		"card":         settings.ActiveCard,
+		"driver":       info.Driver,
+		"driver_text":  info.DriverText,
+		"runtime_ok":   fidoBoolText(info.ClientPINReady),
+		"runtime_text": info.ClientPINText,
+		"service":      fidoBoolText(info.Service),
+		"process":      fidoBoolText(info.Process),
+		"device":       fidoBoolText(info.Device),
+		"ready":        fidoBoolText(ready),
+		"log":          info.Log,
+		"error":        info.Error,
+		"summary":      summary,
 	}
 	items := []Item{}
 	for _, row := range fidoListCredentials() {

@@ -123,7 +123,7 @@ DPAPI blob**，其主密钥保存在**源机**该账户的 DPAPI 存储里，由
 | 卡片操作 | `tpmvscmgr` + OpenSC（随包）+ Go 原生 PnP / SetupAPI / DPAPI / 加密实现；证书流程使用 `certutil` / `certreq` |
 | 备份还原 | Go 原生 `.tsb`（zip）打包、还原与 DPAPI 令牌借用（`desktop/internal/backend/tsb_*.go`） |
 | 云端下发 | Go 原生云端导入（取件码 / 交换密钥，`desktop/internal/backend/cloud_windows.go`） |
-| 打包 | 唯一入口 `desktop/package.go`（输出 `build/package/win-x64`，arm64 为 `build/package/win-arm64`），Inno Setup 6.5+ 出安装器 |
+| 打包 | 唯一入口 `desktop/package.go`（输出 `artifacts/package/win-x64`，arm64 为 `artifacts/package/win-arm64`），Inno Setup 6.5+ 出安装器 |
 | 多语言 | `resources/Config/locales/*.json` + `resources/Config/desktop.json`，11 种语言 |
 | 平台 | Windows 10 1703+ x64 / Windows 11 ARM64（不支持 Win7/8/8.1 与 x86） |
 

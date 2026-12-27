@@ -94,6 +94,6 @@ func main() {
 		put([2]uint32{uint32(len(img)), uint32(6 + 16*len(sizes) + data.Len())})
 		data.Write(img)
 	}
-	must(os.WriteFile("../Config/iconer/icon02.png", render(512), 0644))
-	must(os.WriteFile("../Config/iconer/icon02.ico", append(header.Bytes(), data.Bytes()...), 0644))
+	must(os.WriteFile("../resources/Config/iconer/icon02.png", render(512), 0644))
+	must(os.WriteFile("../resources/Config/iconer/icon02.ico", append(header.Bytes(), data.Bytes()...), 0644))
 }

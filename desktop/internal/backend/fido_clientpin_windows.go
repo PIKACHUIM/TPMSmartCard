@@ -9,14 +9,11 @@ import (
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/binary"
 	"fmt"
-	"hash"
 	"math/big"
-	"strings"
+	"unicode/utf8"
 )
 
 // CTAP2 clientPIN 的密码学部分（pinUvAuthProtocol 1 / 2）。
@@ -27,6 +24,15 @@ const (
 	fidoTokenLength = 32
 
 	fidoAlgECDHESHKDF256 = -25
+
+	// CTAP2 newPinEnc 明文固定 64 字节（PIN 用 0x00 补齐），PIN 最长 63 字节。
+	fidoNewPinPaddedBytes = 64
+	fidoMaxPINBytes       = 63
+	fidoMinPINRunes       = 4
+	// CTAP2 pinUvAuthToken 权限位（getPinUvAuthTokenUsingPinWithPermissions）。
+	fidoPermissionMC  byte = 0x01
+	fidoPermissionGA  byte = 0x02
+	fidoPermissionAll byte = 0x03
 )
 
 var (
@@ -56,39 +62,30 @@ func fidoPinDigest(pin string) []byte {
 	return out
 }
 
-func fidoPad7816(data []byte) []byte {
-	padded := make([]byte, 0, len(data)+1+15)
-	padded = append(padded, data...)
-	padded = append(padded, 0x80)
-	if remain := len(padded) % 16; remain != 0 {
-		padded = append(padded, make([]byte, 16-remain)...)
-	}
-	return padded
-}
-
-func fidoUnpad7816(data []byte) ([]byte, error) {
-	index := bytes.LastIndexByte(data, 0x80)
-	if index < 0 {
-		return nil, fidoClientPinErrorf("填充不正确（找不到 0x80 结尾）")
-	}
-	return data[:index], nil
-}
-
-func fidoAESCBC(key, data []byte, encrypt bool) ([]byte, error) {
+// fidoAESCBCWithIV 做 AES-256-CBC 加解密（CTAP2 明文长度都是 16 字节整数倍，无额外填充）。
+func fidoAESCBCWithIV(key, iv, data []byte, encrypt bool) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
-	if len(data)%aes.BlockSize != 0 {
+	if len(iv) != aes.BlockSize {
+		return nil, fidoClientPinErrorf("AES-CBC IV 长度不正确: %d", len(iv))
+	}
+	if len(data) == 0 || len(data)%aes.BlockSize != 0 {
 		return nil, fidoClientPinErrorf("AES-CBC 数据长度不是块大小的整数倍: %d", len(data))
 	}
 	out := make([]byte, len(data))
 	if encrypt {
-		cipher.NewCBCEncrypter(block, fidoIVZero).CryptBlocks(out, data)
+		cipher.NewCBCEncrypter(block, iv).CryptBlocks(out, data)
 	} else {
-		cipher.NewCBCDecrypter(block, fidoIVZero).CryptBlocks(out, data)
+		cipher.NewCBCDecrypter(block, iv).CryptBlocks(out, data)
 	}
 	return out, nil
+}
+
+// fidoAESCBC 保留 protocol 1 的零 IV 语义（调用方需保证明文是整块）。
+func fidoAESCBC(key, data []byte, encrypt bool) ([]byte, error) {
+	return fidoAESCBCWithIV(key, fidoIVZero, data, encrypt)
 }
 
 func fidoDeriveKeys(protocol int, shared []byte) ([]byte, []byte, error) {
@@ -107,14 +104,17 @@ func fidoDeriveKeys(protocol int, shared []byte) ([]byte, []byte, error) {
 	return aesKey, hmacKey, nil
 }
 
+// fidoAuthCode 按 CTAP2 pinUvAuthProtocol 计算 pinUvAuthParam：
+//   - protocol 1：LEFT(HMAC-SHA-256(key, message), 16)；
+//   - protocol 2：完整 HMAC-SHA-256(key, message)（32 字节）。
 func fidoAuthCode(protocol int, hmacKey, message []byte) []byte {
-	var newHash func() hash.Hash = sha256.New
-	if protocol == fidoProtocolOne {
-		newHash = sha1.New
-	}
-	mac := hmac.New(newHash, hmacKey)
+	mac := hmac.New(sha256.New, hmacKey)
 	mac.Write(message)
-	return mac.Sum(nil)[:16]
+	sum := mac.Sum(nil)
+	if protocol == fidoProtocolOne {
+		return sum[:16]
+	}
+	return sum
 }
 
 // fidoPinProtocol 保存设备临时密钥、sharedSecret 与 pinToken。
@@ -123,6 +123,8 @@ type fidoPinProtocol struct {
 	privateKey *ecdh.PrivateKey
 	shared     []byte
 	pinToken   []byte
+	pinPerms   byte
+	pinRPID    string
 }
 
 func newFidoPinProtocol() *fidoPinProtocol {
@@ -133,13 +135,34 @@ func (p *fidoPinProtocol) reset() {
 	p.privateKey = nil
 	p.shared = nil
 	p.pinToken = nil
+	p.pinPerms = 0
+	p.pinRPID = ""
 }
 
 func (p *fidoPinProtocol) hasSecret() bool { return p.shared != nil }
 
 func (p *fidoPinProtocol) pinTokenValue() []byte { return p.pinToken }
 
-func (p *fidoPinProtocol) dropToken() { p.pinToken = nil }
+func (p *fidoPinProtocol) dropToken() {
+	p.pinToken = nil
+	p.pinPerms = 0
+	p.pinRPID = ""
+}
+
+func (p *fidoPinProtocol) hasPermission(required byte) bool {
+	if required == 0 {
+		return true
+	}
+	return p.pinPerms&required == required
+}
+
+// matchesRPID 检查带 permissions RP ID 的 pinUvAuthToken 是否可用于该 RP。
+func (p *fidoPinProtocol) matchesRPID(rpID string) bool {
+	if p == nil || p.pinRPID == "" {
+		return true
+	}
+	return p.pinRPID == rpID
+}
 
 func fidoProtocolArg(protocol any) (int, error) {
 	value, ok := fidoAsInt(protocol)
@@ -165,7 +188,10 @@ func (p *fidoPinProtocol) begin(protocol any) (map[any]any, error) {
 	}
 	p.privateKey = key
 	p.shared = nil
+	// begin 换新临时密钥的同时作废旧 pinToken，避免平台跨协商复用旧凭据。
 	p.pinToken = nil
+	p.pinPerms = 0
+	p.pinRPID = ""
 	public := key.PublicKey().Bytes()
 	if len(public) != 65 || public[0] != 4 {
 		return nil, fidoClientPinErrorf("P-256 公钥格式异常")
@@ -249,14 +275,47 @@ func (p *fidoPinProtocol) aesKey() ([]byte, error) {
 	return aesKey, err
 }
 
-func (p *fidoPinProtocol) decryptPinHash(blob []byte) ([]byte, error) {
+// encrypt 按当前协议加密整块明文：
+//   - protocol 1：零 IV，无 IV 前缀；
+//   - protocol 2：随机 IV（前置于密文），无额外填充。
+func (p *fidoPinProtocol) encrypt(plain []byte) ([]byte, error) {
 	key, err := p.aesKey()
 	if err != nil {
 		return nil, err
 	}
-	plain, err := fidoAESCBC(key, blob, false)
+	if p.protocol == fidoProtocolTwo {
+		iv := make([]byte, aes.BlockSize)
+		if _, err := rand.Read(iv); err != nil {
+			return nil, err
+		}
+		ciphertext, err := fidoAESCBCWithIV(key, iv, plain, true)
+		if err != nil {
+			return nil, err
+		}
+		return append(iv, ciphertext...), nil
+	}
+	return fidoAESCBCWithIV(key, fidoIVZero, plain, true)
+}
+
+// decrypt 按当前协议解密：protocol 2 的第一个 AES 块是随机 IV。
+func (p *fidoPinProtocol) decrypt(blob []byte) ([]byte, error) {
+	key, err := p.aesKey()
 	if err != nil {
-		return nil, fidoClientPinErrorf("pinHashEnc 长度不正确")
+		return nil, err
+	}
+	if p.protocol == fidoProtocolTwo {
+		if len(blob) < 2*aes.BlockSize {
+			return nil, fidoClientPinErrorf("密文长度不正确（缺随机 IV 或密文）")
+		}
+		return fidoAESCBCWithIV(key, blob[:aes.BlockSize], blob[aes.BlockSize:], false)
+	}
+	return fidoAESCBCWithIV(key, fidoIVZero, blob, false)
+}
+
+func (p *fidoPinProtocol) decryptPinHash(blob []byte) ([]byte, error) {
+	plain, err := p.decrypt(blob)
+	if err != nil {
+		return nil, fidoClientPinErrorf("pinHashEnc 长度不正确: %v", err)
 	}
 	if len(plain) < 16 {
 		return nil, fidoClientPinErrorf("pinHashEnc 长度不正确")
@@ -265,30 +324,23 @@ func (p *fidoPinProtocol) decryptPinHash(blob []byte) ([]byte, error) {
 }
 
 func (p *fidoPinProtocol) decryptNewPin(blob []byte) (string, error) {
-	key, err := p.aesKey()
+	plain, err := p.decrypt(blob)
 	if err != nil {
-		return "", err
+		return "", fidoClientPinErrorf("newPinEnc 长度不正确: %v", err)
 	}
-	plain, err := fidoAESCBC(key, blob, false)
-	if err != nil {
-		return "", fidoClientPinErrorf("newPinEnc 长度不正确")
+	// CTAP2 规定 newPin 用 0x00 补齐到 64 字节，第一个 0x00 即 PIN 结束。
+	unpadded := plain
+	if index := bytes.IndexByte(plain, 0); index >= 0 {
+		unpadded = plain[:index]
 	}
-	unpadded, err := fidoUnpad7816(plain)
-	if err != nil {
-		return "", err
+	if !utf8.Valid(unpadded) {
+		return "", fidoClientPinErrorf("newPinEnc 不是合法的 UTF-8 PIN")
 	}
-	text := string(unpadded)
-	if !utf8Valid(unpadded) {
-		text = strings.ToValidUTF8(text, "\uFFFD")
-	}
-	return text, nil
+	return string(unpadded), nil
 }
 
-func utf8Valid(data []byte) bool {
-	return strings.ToValidUTF8(string(data), "") == string(data)
-}
-
-func (p *fidoPinProtocol) encryptToken(token []byte) ([]byte, error) {
+// encryptToken 生成并加密 pinUvAuthToken，同时记录本次 token 的权限位与可选的 RP ID 绑定。
+func (p *fidoPinProtocol) encryptToken(token []byte, permissions byte, rpID string) ([]byte, error) {
 	if len(token) == 0 {
 		token = make([]byte, fidoTokenLength)
 		if _, err := rand.Read(token); err != nil {
@@ -296,11 +348,9 @@ func (p *fidoPinProtocol) encryptToken(token []byte) ([]byte, error) {
 		}
 	}
 	p.pinToken = append([]byte(nil), token...)
-	key, err := p.aesKey()
-	if err != nil {
-		return nil, err
-	}
-	return fidoAESCBC(key, token, true)
+	p.pinPerms = permissions
+	p.pinRPID = rpID
+	return p.encrypt(token)
 }
 
 func (p *fidoPinProtocol) checkAuth(pinAuth, message []byte) bool {
@@ -319,6 +369,3 @@ func (p *fidoPinProtocol) checkTokenAuth(param, message []byte) bool {
 	expected := fidoAuthCode(p.protocol, p.pinToken, message)
 	return subtle.ConstantTimeCompare(expected, param) == 1
 }
-
-// 防止 binary 在某些构建下被判定未使用（供后续 protocol 2 调试辅助使用）。
-var _ = binary.BigEndian

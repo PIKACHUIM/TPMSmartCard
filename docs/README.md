@@ -30,7 +30,7 @@
 | [`guide/principles.md`](guide/principles.md) | 工作原理：五部分构成、工具与系统命令的对应关系、私钥不可导出的原因 |
 | [`guide/requirements.md`](guide/requirements.md) | 硬件与软件要求、环境自查命令、不支持的环境 |
 | [`guide/install.md`](guide/install.md) | 安装包 / 绿色版 / 源码运行、卸载、安装排错 |
-| [`guide/usage-cards.md`](guide/usage-cards.md) | 智能卡管理：建卡、改 / 重置 PIN、删卡、详情 |
+| [`guide/usage-cards.md`](guide/usage-cards.md) | 卡片管理：建卡、改 / 重置 PIN、删卡、详情、证书 / 凭据数量与清空凭据、列表 / 卡片视图 |
 | [`guide/usage-certs.md`](guide/usage-certs.md) | 证书与密钥管理：导入 PFX / CER、生成 CSR、导出、云端下发 |
 | [`guide/ssh.md`](guide/ssh.md) | 用卡上私钥做 SSH2 登录 |
 | [`guide/backup.md`](guide/backup.md) | 备份与还原：包内容、还原前提、三层判定 |

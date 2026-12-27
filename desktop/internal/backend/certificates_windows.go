@@ -1,6 +1,9 @@
 package backend
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
@@ -17,6 +20,74 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+func signatureAlgorithmName(alg x509.SignatureAlgorithm) string {
+	switch alg {
+	case x509.MD2WithRSA:
+		return "MD2withRSA"
+	case x509.MD5WithRSA:
+		return "MD5withRSA"
+	case x509.SHA1WithRSA:
+		return "SHA1withRSA"
+	case x509.SHA256WithRSA:
+		return "SHA256withRSA"
+	case x509.SHA384WithRSA:
+		return "SHA384withRSA"
+	case x509.SHA512WithRSA:
+		return "SHA512withRSA"
+	case x509.DSAWithSHA1:
+		return "DSAwithSHA1"
+	case x509.DSAWithSHA256:
+		return "DSAwithSHA256"
+	case x509.ECDSAWithSHA1:
+		return "ECDSAwithSHA1"
+	case x509.ECDSAWithSHA256:
+		return "ECDSAwithSHA256"
+	case x509.ECDSAWithSHA384:
+		return "ECDSAwithSHA384"
+	case x509.ECDSAWithSHA512:
+		return "ECDSAwithSHA512"
+	case x509.SHA256WithRSAPSS:
+		return "SHA256withRSA-PSS"
+	case x509.SHA384WithRSAPSS:
+		return "SHA384withRSA-PSS"
+	case x509.SHA512WithRSAPSS:
+		return "SHA512withRSA-PSS"
+	case x509.PureEd25519:
+		return "Ed25519"
+	}
+	return alg.String()
+}
+
+func digestAlgorithmName(alg x509.SignatureAlgorithm) string {
+	switch alg {
+	case x509.MD2WithRSA:
+		return "MD2"
+	case x509.MD5WithRSA:
+		return "MD5"
+	case x509.SHA1WithRSA, x509.DSAWithSHA1, x509.ECDSAWithSHA1:
+		return "SHA-1"
+	case x509.SHA256WithRSA, x509.DSAWithSHA256, x509.ECDSAWithSHA256, x509.SHA256WithRSAPSS:
+		return "SHA-256"
+	case x509.SHA384WithRSA, x509.ECDSAWithSHA384, x509.SHA384WithRSAPSS:
+		return "SHA-384"
+	case x509.SHA512WithRSA, x509.ECDSAWithSHA512, x509.SHA512WithRSAPSS, x509.PureEd25519:
+		return "SHA-512"
+	}
+	return ""
+}
+
+func publicKeyBits(key any) int {
+	switch pub := key.(type) {
+	case *rsa.PublicKey:
+		return pub.N.BitLen()
+	case *ecdsa.PublicKey:
+		return pub.Curve.Params().BitSize
+	case ed25519.PublicKey:
+		return len(pub) * 8
+	}
+	return 0
+}
 
 func identity(fields Values, prefix string, name pkix.Name) {
 	fields[prefix+"name"] = name.CommonName
@@ -42,6 +113,12 @@ func certificateFields(it *Item, raw []byte) error {
 	f["cert_name"] = it.Name
 	f["cert_uuid"] = strings.ToUpper(cert.SerialNumber.Text(16))
 	f["cert_type"] = cert.SignatureAlgorithm.String()
+	f["cert_sig_alg"] = signatureAlgorithmName(cert.SignatureAlgorithm)
+	f["cert_digest_alg"] = digestAlgorithmName(cert.SignatureAlgorithm)
+	f["cert_pub_alg"] = cert.PublicKeyAlgorithm.String()
+	if bits := publicKeyBits(cert.PublicKey); bits > 0 {
+		f["cert_pub_bits"] = strconv.Itoa(bits)
+	}
 	f["cert_open"] = cert.NotBefore.Local().Format("2006-01-02 15:04")
 	f["cert_stop"] = it.Expiry
 	f["is_ca_cert"] = strconv.FormatBool(cert.IsCA)
@@ -61,24 +138,37 @@ func certificateFields(it *Item, raw []byte) error {
 		}
 	}
 	var uses, extra, policies, san, authority []string
-	for i, label := range []string{"Digital Signature", "Content Commitment", "Key Encipherment", "Data Encipherment", "Key Agreement", "Certificate Sign", "CRL Sign", "Encipher Only", "Decipher Only"} {
+	usageNames := []string{"Digital Signature", "Content Commitment", "Key Encipherment", "Data Encipherment", "Key Agreement", "Certificate Sign", "CRL Sign", "Encipher Only", "Decipher Only"}
+	usageTokens := []string{"digital_signature", "content_commitment", "key_encipherment", "data_encipherment", "key_agreement", "cert_sign", "crl_sign", "encipher_only", "decipher_only"}
+	var usageCodes []string
+	for i, label := range usageNames {
 		if cert.KeyUsage&(1<<i) != 0 {
 			uses = append(uses, label)
+			usageCodes = append(usageCodes, usageTokens[i])
 		}
 	}
 	if len(uses) > 0 {
 		f["key_usages"] = strings.Join(uses, ", ")
+		f["key_usage_codes"] = strings.Join(usageCodes, ",")
 	}
 	names := []string{"Any", "Server Authentication", "Client Authentication", "Code Signing", "Email Protection", "IPsec End System", "IPsec Tunnel", "IPsec User", "Time Stamping", "OCSP Signing", "Microsoft SGC", "Netscape SGC", "Microsoft Commercial Code Signing", "Microsoft Kernel Code Signing"}
+	extCodes := []string{"any", "server_auth", "client_auth", "code_signing", "email_protection", "ipsec_end_system", "ipsec_tunnel", "ipsec_user", "time_stamping", "ocsp_signing", "microsoft_sgc", "netscape_sgc", "microsoft_commercial_code_signing", "microsoft_kernel_code_signing"}
+	var extraCodes []string
 	for _, u := range cert.ExtKeyUsage {
 		if int(u) < len(names) {
 			extra = append(extra, names[u])
+			extraCodes = append(extraCodes, extCodes[u])
 		} else {
 			extra = append(extra, fmt.Sprint(u))
+			extraCodes = append(extraCodes, fmt.Sprintf("unknown_eku_%d", int(u)))
 		}
 	}
 	for _, oid := range cert.UnknownExtKeyUsage {
 		extra = append(extra, oid.String())
+		extraCodes = append(extraCodes, "oid:"+oid.String())
+	}
+	if len(extraCodes) > 0 {
+		f["ext_key_usage_codes"] = strings.Join(extraCodes, ",")
 	}
 	for _, oid := range cert.Policies {
 		policies = append(policies, oid.String())

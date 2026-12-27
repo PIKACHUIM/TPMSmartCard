@@ -77,6 +77,10 @@ func TestSSHSelectionAndSettings(t *testing.T) {
 	if state.Error != "" || state.State["running"] != "False" || state.State["register"] != "True" || !strings.Contains(state.State["summary"], "stopped") || !strings.Contains(state.State["summary"], "cert: Demo") {
 		t.Fatal(state)
 	}
+	if state.State["cert"] != "Demo" || state.State["keys"] != "0" || state.State["ssh_git"] == "" ||
+		state.State["ssh_source"] == "" || state.State["authorized_keys"] == "" {
+		t.Fatalf("settings.ssh 结构化字段不完整: %v", state.State)
+	}
 	off := c.sshSelection("sshOff", p)
 	if off.Error != "" || off.Message != "disabled 1" {
 		t.Fatal(off)

@@ -472,9 +472,11 @@ func (e *tsbEngine) openscTool(name string) string {
 		roots = append(roots, filepath.Dir(exe))
 	}
 	for _, root := range roots {
-		path := filepath.Join(root, "OpenSC", name)
-		if st, err := os.Stat(path); err == nil && !st.IsDir() {
-			return path
+		for _, base := range []string{root, filepath.Join(root, "resources")} {
+			path := filepath.Join(base, "OpenSC", name)
+			if st, err := os.Stat(path); err == nil && !st.IsDir() {
+				return path
+			}
 		}
 	}
 	return ""
@@ -519,7 +521,7 @@ func (e *tsbEngine) readerState(uid string) (string, string) {
 	}
 	tool := e.openscTool("opensc-tool.exe")
 	if tool == "" {
-		return "unknown", "读卡器状态未知：未找到 OpenSC\\opensc-tool.exe"
+		return "unknown", "读卡器状态未知：未找到 resources\\OpenSC\\opensc-tool.exe"
 	}
 	code, output := e.run(60*time.Second, tool, "--list-readers")
 	if code != 0 && output == "" {
@@ -554,7 +556,7 @@ func (e *tsbEngine) cardKeyObjects(uid string) string {
 	}
 	tool := e.openscTool("pkcs15-tool.exe")
 	if tool == "" {
-		return "卡片私钥对象: 未找到 OpenSC\\pkcs15-tool.exe，跳过"
+		return "卡片私钥对象: 未找到 resources\\OpenSC\\pkcs15-tool.exe，跳过"
 	}
 	code, output := e.run(60*time.Second, tool, "--reader", strconv.Itoa(index), "--list-keys")
 	var keys []string

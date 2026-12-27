@@ -12,12 +12,14 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"tpmsmartcard/desktop/internal/appservice"
 )
 
 const (
 	runKey          = `Software\Microsoft\Windows\CurrentVersion\Run`
 	appTaskName     = "TPMSmartCard"
 	agentTaskName   = "WinCryptSSHAgent"
+	fidoTaskName    = "TPMSmartCardFido"
 	appMinimizedArg = "--minimized"
 	sshAgentName    = "SSHCardAgent.exe"
 	commandTimeout  = 60 * time.Second
@@ -32,6 +34,7 @@ type autoStartEntry struct {
 	command  string
 	args     []string
 	elevated bool
+	service  bool
 }
 
 // Status 返回启动设置页的状态字段，字段与 Python DesktopSettings 的
@@ -59,12 +62,21 @@ func Action(root, appProgram, agentPath, action, value string) (state map[string
 	on := value == "1"
 	ok = true
 	if entry, exists := entries[action]; exists {
+		var err error
 		if on {
-			entry.enable()
+			err = entry.enable()
 		} else {
-			entry.disable()
+			err = entry.disable()
 		}
-		ok = entry.isEnabled() == on
+		if err != nil {
+			ok = false
+			message = startupFailText(root, action, err)
+		} else {
+			ok = entry.isEnabled() == on
+			if !ok {
+				message = startupFailText(root, action, nil)
+			}
+		}
 	}
 	if action == "install" {
 		installed, code, logPath := installOpenSC(root, openscInstallTimeout)
@@ -80,7 +92,8 @@ func Action(root, appProgram, agentPath, action, value string) (state map[string
 func entriesFor(root, appProgram, agentPath string) (map[string]autoStartEntry, bool) {
 	builtin := builtinEnabled()
 	entries := map[string]autoStartEntry{
-		"app": appEntry(root, appProgram),
+		"app":  appEntry(root, appProgram),
+		"fido": fidoEntry(root, appProgram),
 	}
 	if path := resolveAgentPath(root, agentPath); path != "" && !builtin {
 		entries["agent"] = agentEntry(path)
@@ -105,6 +118,34 @@ func appEntry(root, appProgram string) autoStartEntry {
 	}
 	return autoStartEntry{
 		key:      appTaskName,
+		command:  absolutePath(program),
+		args:     []string{appMinimizedArg},
+		elevated: true,
+		service:  true,
+	}
+}
+
+func startupFailText(root, action string, err error) string {
+	tr := newTranslator(root)
+	if err != nil && action == "app" {
+		key := "msg_set_startup_service_fail"
+		if template := tr.t(key); template != key && template != "" {
+			return tr.tp(key, err.Error())
+		}
+	}
+	return tr.t("msg_set_startup_fail")
+}
+
+// fidoEntry 注册登录时的 FIDO2 服务自启。FIDO2 运行时内嵌在主程序进程中，
+// 因此计划任务以最高权限（避免 UAC）启动主程序并最小化到托盘；主程序启动后
+// 根据 Fido/settings.json 的 autostart 自动拉起 fido-go.exe 与虚拟总线设备。
+func fidoEntry(root, appProgram string) autoStartEntry {
+	program := appProgram
+	if program == "" {
+		program = filepath.Join(root, "SmartCardAPP.exe")
+	}
+	return autoStartEntry{
+		key:      fidoTaskName,
 		command:  absolutePath(program),
 		args:     []string{appMinimizedArg},
 		elevated: true,
@@ -221,21 +262,41 @@ func (e autoStartEntry) runValue() string {
 }
 
 func (e autoStartEntry) isEnabled() bool {
+	if e.service {
+		return appservice.Enabled() || e.hasLegacy()
+	}
+	return e.hasLegacy()
+}
+
+func (e autoStartEntry) hasLegacy() bool {
 	return e.hasTask() || e.runValue() != ""
 }
 
-func (e autoStartEntry) enable() string {
-	e.disable()
+func (e autoStartEntry) enable() error {
+	if e.service {
+		// 迁移旧的计划任务 / Run 键，避免与服务方式双重启动或登录弹 UAC。
+		e.disableLegacy()
+		return appservice.Ensure(e.command)
+	}
+	e.disableLegacy()
 	if e.elevated && e.createTask() {
-		return "task"
+		return nil
 	}
-	if e.writeRunValue() {
-		return "run"
-	}
-	return ""
+	e.writeRunValue()
+	return nil
 }
 
-func (e autoStartEntry) disable() {
+func (e autoStartEntry) disable() error {
+	if e.service {
+		err := appservice.Remove()
+		e.disableLegacy()
+		return err
+	}
+	e.disableLegacy()
+	return nil
+}
+
+func (e autoStartEntry) disableLegacy() {
 	if e.hasTask() {
 		runCommand([]string{systemTool("schtasks.exe"), "/delete", "/tn", e.key, "/f"}, commandTimeout)
 	}

@@ -9,7 +9,7 @@
 1. **先拿日志**：`%APPDATA%\TPMSmartCard\logs\`，文件名 `backup-*.log` / `restore-*.log`。
    结论、逐条日志、现场诊断都在里面。
 2. **确认是管理员**：注册设备节点、写 `ProgramData`、借 SYSTEM 令牌做 DPAPI 都要求管理员；
-   程序以 `asInvoker` 启动，敏感操作会在程序内检查权限，若被降权运行会明确报错提示。
+   主程序以 `requireAdministrator` 清单启动，正常启动会请求管理员权限；若进程被降权运行，敏感操作会明确报错提示。
 3. **读卡器 / 建卡 / 删卡相关的操作必须在交互会话（本地控制台）**：
    SSH、服务会话、RDP 会话里做这些事会被系统拒绝
    （`SCardListReaders` 返回 `ERROR_ACCESS_DENIED`，`tpmvscmgr` 返回 `0x800704d3` / `0x80070005`）。

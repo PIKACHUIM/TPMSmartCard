@@ -171,11 +171,41 @@ func (c *Client) startupSettings(p Values) Result {
 		return Result{State: startup.Status(res, appProgram)}
 	}
 	state, message, ok := startup.Action(res, appProgram, filepath.Join(res, "SSHCardAgent.exe"), p["action"], p["value"])
+	if p["action"] == "fido" && ok {
+		svc := c.fidoService()
+		svc.setLabels(c.labels)
+		if fok, text := applyFidoAutostart(svc, p["value"] == "1"); !fok {
+			ok = false
+			if text != "" {
+				message = text
+			}
+		} else if text != "" {
+			message = text
+		}
+	}
 	r := Result{State: state, Message: message}
 	if !ok {
 		r.Error = c.labels["fail"]
 	}
 	return r
+}
+
+// applyFidoAutostart 同步 FIDO 服务自启配置：开启时持久化并尝试立即启动服务，
+// 关闭时清除配置并停止正在运行的 FIDO2 服务。
+func applyFidoAutostart(svc *fidoService, on bool) (bool, string) {
+	if _, err := svc.updateSettings(map[string]any{"autostart": on}); err != nil {
+		return false, err.Error()
+	}
+	if on {
+		if svc.running() {
+			return true, ""
+		}
+		return svc.start(false)
+	}
+	if svc.running() {
+		return svc.stop()
+	}
+	return true, ""
 }
 
 func (c *Client) Close() error {

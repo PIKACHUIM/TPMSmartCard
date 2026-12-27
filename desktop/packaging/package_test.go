@@ -79,6 +79,35 @@ func TestPackageRejectsUnsupportedArch(t *testing.T) {
 	}
 }
 
+func TestInstallerServiceAutoStart(t *testing.T) {
+	root := filepath.Join(desktopDir(t), "..")
+	data, err := os.ReadFile(filepath.Join(root, "install.iss"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, part := range []string{
+		"PrivilegesRequired=admin",
+		"Name: \"autostart\"",
+		"TaskAutoStart",
+		"AUTOSTART_SERVICE_NAME = 'TPMSmartCardAutoStart'",
+		"CreateServiceW",
+		"ChangeServiceConfigW",
+		"StartServiceW",
+		"DeleteService",
+		`ExpandConstant('{app}\SmartCardAPP.exe') + '" --service'`,
+		"CurUninstallStepChanged",
+		"RemoveAutoStartService",
+	} {
+		if !strings.Contains(text, part) {
+			t.Errorf("install.iss 缺少关键内容 %q", part)
+		}
+	}
+	if strings.Contains(text, "level=\"asInvoker\"") {
+		t.Error("install.iss 注释仍声称主程序为 asInvoker")
+	}
+}
+
 // TestPackageContents 是完整集成测试：需要能编译 desktop 主程序（可能耗时较久）。
 // 默认跳过，设置 TPMSMART_PACKAGE_TEST=1 启用。
 func TestPackageContents(t *testing.T) {

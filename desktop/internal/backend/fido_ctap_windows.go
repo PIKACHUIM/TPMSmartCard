@@ -37,8 +37,9 @@ const (
 	fidoCTAPStatusNoCredentials        = 0x2E
 	fidoCTAPStatusNotAllowed           = 0x30
 	fidoCTAPStatusPINInvalid           = 0x31
+	fidoCTAPStatusPINBlocked           = 0x32
 	fidoCTAPStatusPINAuthInvalid       = 0x33
-	fidoCTAPStatusPINBlocked           = 0x34
+	fidoCTAPStatusPINAuthBlocked       = 0x34
 	fidoCTAPStatusPINNotSet            = 0x35
 	fidoCTAPStatusPINRequired          = 0x36
 	fidoCTAPStatusPINPolicyViolation   = 0x37
@@ -76,9 +77,11 @@ const (
 )
 
 // MC / GA 里 pinUvAuthParam 与 protocol 的参数键（两者编号不同）。
+// MakeCredential 按 CTAP2.1：0x08 = pinUvAuthParam，0x09 = pinUvAuthProtocol
+// （0x0A 是 enterpriseAttestation，不能拿来当 protocol）。
 const (
-	fidoCTAPMCPinUvAuthParam    = 0x09
-	fidoCTAPMCPinUvAuthProtocol = 0x0A
+	fidoCTAPMCPinUvAuthParam    = 0x08
+	fidoCTAPMCPinUvAuthProtocol = 0x09
 	fidoCTAPGAPinUvAuthParam    = 0x06
 	fidoCTAPGAPinUvAuthProtocol = 0x07
 )
@@ -406,16 +409,22 @@ func fidoCTAPRequireBytes(params map[any]any, key int, name string) ([]byte, err
 // pinMode 为 "builtin" 时声明 uv=true / clientPin=false，否则走 clientPIN。
 func fidoCTAPGetInfo(pinMode string) ([]byte, error) {
 	clientPIN := !fidoCTAPIsBuiltinMode(pinMode)
+	options := map[any]any{
+		"rk":        true,
+		"up":        true,
+		"uv":        !clientPIN,
+		"plat":      false,
+		"clientPin": clientPIN,
+	}
+	if clientPIN {
+		// CTAP2.1：声明支持带权限的 pinUvAuthToken，平台据此改用
+		// getPinUvAuthTokenUsingPinWithPermissions（0x09）而不是旧 getPinToken。
+		options["pinUvAuthToken"] = true
+	}
 	info := map[any]any{
-		1: []string{"FIDO_2_0", "FIDO_2_1"},
-		3: []byte(fidoCTAPAAGUID),
-		4: map[any]any{
-			"rk":        true,
-			"up":        true,
-			"uv":        !clientPIN,
-			"plat":      false,
-			"clientPin": clientPIN,
-		},
+		1:    []string{"FIDO_2_0", "FIDO_2_1"},
+		3:    []byte(fidoCTAPAAGUID),
+		4:    options,
 		5:    fidoCTAPMaxMessageSize,
 		9:    []string{"usb"},
 		0x0A: []any{map[any]any{"type": "public-key", "alg": fidoCTAPAlgorithmES256}},
@@ -431,7 +440,7 @@ func fidoCTAPGetInfo(pinMode string) ([]byte, error) {
 // --------------------------------------------------------------------------- //
 
 func fidoCTAPRequireUV(params map[any]any, pin *fidoPinProtocol, pinMode string,
-	clientDataHash []byte, paramKey, protocolKey int, uvOK bool) error {
+	clientDataHash []byte, paramKey, protocolKey int, uvOK bool, requiredPermission byte) error {
 	if fidoCTAPIsBuiltinMode(pinMode) {
 		return nil
 	}
@@ -440,6 +449,9 @@ func fidoCTAPRequireUV(params map[any]any, pin *fidoPinProtocol, pinMode string,
 	}
 	if pin == nil || len(pin.pinToken) == 0 {
 		return fidoCTAPErrorf(fidoCTAPStatusPINRequired, "需要 PIN（还没有有效的 pinToken）")
+	}
+	if !pin.hasPermission(requiredPermission) {
+		return fidoCTAPErrorf(fidoCTAPStatusPINAuthInvalid, "pinUvAuthToken 权限不足")
 	}
 	rawParam, ok := fidoMapGet(params, paramKey)
 	if !ok || !fidoCTAPTruthy(rawParam) {
@@ -518,7 +530,7 @@ func (s *fidoCTAPSession) makeCredential(rawParams []byte) ([]byte, error) {
 		return nil, err
 	}
 	if err := fidoCTAPRequireUV(params, s.Pin, s.PinMode, clientDataHash,
-		fidoCTAPMCPinUvAuthParam, fidoCTAPMCPinUvAuthProtocol, s.UVOK); err != nil {
+		fidoCTAPMCPinUvAuthParam, fidoCTAPMCPinUvAuthProtocol, s.UVOK, fidoPermissionMC); err != nil {
 		return nil, err
 	}
 	rawRP, err := fidoCTAPRequire(params, 2, "rp")
@@ -683,8 +695,11 @@ func (s *fidoCTAPSession) getAssertion(rawParams []byte) ([]byte, error) {
 		return nil, err
 	}
 	if err := fidoCTAPRequireUV(params, s.Pin, s.PinMode, clientDataHash,
-		fidoCTAPGAPinUvAuthParam, fidoCTAPGAPinUvAuthProtocol, s.UVOK); err != nil {
+		fidoCTAPGAPinUvAuthParam, fidoCTAPGAPinUvAuthProtocol, s.UVOK, fidoPermissionGA); err != nil {
 		return nil, err
+	}
+	if !fidoCTAPIsBuiltinMode(s.PinMode) && !s.UVOK && s.Pin != nil && !s.Pin.matchesRPID(rpID) {
+		return nil, fidoCTAPErrorf(fidoCTAPStatusPINAuthInvalid, "pinUvAuthToken 与 RP ID 不匹配")
 	}
 
 	var allowIDs [][]byte
@@ -820,8 +835,30 @@ func fidoCTAPClientPIN(rawParams []byte, pin *fidoPinProtocol, verifier *fidoCTA
 	case fidoCTAPClientPINSetPIN:
 		return fidoCTAPClientPINSet(params, pin, verifier)
 
-	case fidoCTAPClientPINGetToken, fidoCTAPClientPINGetTokenWithPerms:
-		return fidoCTAPClientPINToken(params, pin, verifier)
+	case fidoCTAPClientPINGetToken:
+		return fidoCTAPClientPINToken(params, pin, verifier, fidoPermissionAll, "")
+	case fidoCTAPClientPINGetTokenWithPerms:
+		rawPermissions, ok := fidoMapGet(params, 9)
+		if !ok || !fidoCTAPTruthy(rawPermissions) {
+			return nil, fidoCTAPErrorf(fidoCTAPStatusInvalidParameter, "缺少 permissions")
+		}
+		value, ok := fidoAsInt(rawPermissions)
+		if !ok || value <= 0 || value > 0xFF {
+			return nil, fidoCTAPErrorf(fidoCTAPStatusInvalidParameter, "permissions 格式不正确")
+		}
+		permissions := byte(value)
+		if permissions&(fidoPermissionMC|fidoPermissionGA) == 0 {
+			return nil, fidoCTAPErrorf(fidoCTAPStatusInvalidParameter, "permissions 不包含支持的权限")
+		}
+		rpID := ""
+		if rawRPID, exists := fidoMapGet(params, 0x0A); exists && fidoCTAPTruthy(rawRPID) {
+			text, ok := rawRPID.(string)
+			if !ok {
+				return nil, fidoCTAPErrorf(fidoCTAPStatusInvalidParameter, "permissions RP ID 格式不正确")
+			}
+			rpID = text
+		}
+		return fidoCTAPClientPINToken(params, pin, verifier, permissions, rpID)
 
 	case fidoCTAPClientPINChangePIN:
 		return nil, fidoCTAPErrorf(fidoCTAPStatusNotAllowed, "请在主程序里修改卡片 PIN")
@@ -858,8 +895,8 @@ func fidoCTAPClientPINSet(params map[any]any, pin *fidoPinProtocol, verifier *fi
 	if err != nil {
 		return nil, fidoCTAPErrorf(fidoCTAPStatusInvalidParameter, "%v", err)
 	}
-	if utf8.RuneCountInString(newPIN) < 4 {
-		return nil, fidoCTAPErrorf(fidoCTAPStatusPINPolicyViolation, "PIN 至少 4 个字符")
+	if len(newPIN) > fidoMaxPINBytes || utf8.RuneCountInString(newPIN) < fidoMinPINRunes {
+		return nil, fidoCTAPErrorf(fidoCTAPStatusPINPolicyViolation, "PIN 需为 4 个字符以上且不超过 63 字节")
 	}
 	state := verifier.setPIN(newPIN)
 	switch state.Status {
@@ -869,6 +906,18 @@ func fidoCTAPClientPINSet(params map[any]any, pin *fidoPinProtocol, verifier *fi
 			message = "PIN 已锁定"
 		}
 		return nil, fidoCTAPErrorf(fidoCTAPStatusPINBlocked, "%s", message)
+	case "not_allowed":
+		message := state.Message
+		if message == "" {
+			message = "PIN 已设置"
+		}
+		return nil, fidoCTAPErrorf(fidoCTAPStatusNotAllowed, "%s", message)
+	case "error":
+		message := state.Message
+		if message == "" {
+			message = "卡片 PIN 校验失败"
+		}
+		return nil, fidoCTAPErrorf(fidoCTAPStatusOther, "%s", message)
 	case "ok":
 		return fidoCTAPEncodeResponseMap(map[any]any{})
 	default:
@@ -880,7 +929,7 @@ func fidoCTAPClientPINSet(params map[any]any, pin *fidoPinProtocol, verifier *fi
 	}
 }
 
-func fidoCTAPClientPINToken(params map[any]any, pin *fidoPinProtocol, verifier *fidoCTAPPinVerifier) ([]byte, error) {
+func fidoCTAPClientPINToken(params map[any]any, pin *fidoPinProtocol, verifier *fidoCTAPPinVerifier, permissions byte, rpID string) ([]byte, error) {
 	rawKeyAgreement, hasKeyAgreement := fidoMapGet(params, 3)
 	rawPinHashEnc, hasPinHashEnc := fidoMapGet(params, 6)
 	if !hasKeyAgreement || !fidoCTAPTruthy(rawKeyAgreement) ||
@@ -924,7 +973,7 @@ func fidoCTAPClientPINToken(params map[any]any, pin *fidoPinProtocol, verifier *
 		}
 		return nil, fidoCTAPErrorf(fidoCTAPStatusPINInvalid, "%s", message)
 	}
-	encrypted, err := pin.encryptToken(nil)
+	encrypted, err := pin.encryptToken(nil, permissions, rpID)
 	if err != nil {
 		return nil, fidoCTAPErrorf(fidoCTAPStatusOther, "%v", err)
 	}

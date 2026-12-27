@@ -2,9 +2,12 @@ package backend
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -247,22 +250,60 @@ func fidoCTAPTestNewPlatform(t *testing.T, protocol int, deviceKey any) *fidoCTA
 	}
 }
 
-func (p *fidoCTAPTestPlatform) encrypt(t *testing.T, data []byte) []byte {
+func fidoCTAPTestAESCBC(t *testing.T, key, iv, data []byte, encrypt bool) []byte {
 	t.Helper()
-	out, err := fidoAESCBC(p.aesKey, data, true)
+	block, err := aes.NewCipher(key)
 	if err != nil {
-		t.Fatalf("AES 加密失败: %v", err)
+		t.Fatalf("AES 初始化失败: %v", err)
+	}
+	if len(data) == 0 || len(data)%aes.BlockSize != 0 {
+		t.Fatalf("AES 数据长度错误: %d", len(data))
+	}
+	out := make([]byte, len(data))
+	if encrypt {
+		cipher.NewCBCEncrypter(block, iv).CryptBlocks(out, data)
+	} else {
+		cipher.NewCBCDecrypter(block, iv).CryptBlocks(out, data)
 	}
 	return out
 }
 
+// fidoCTAPTestAuthCode 按 CTAP2.1 规范独立实现 pinUvAuthParam：
+// protocol 1 取 HMAC-SHA-256 前 16 字节，protocol 2 取完整 32 字节。
+func fidoCTAPTestAuthCode(protocol int, key, message []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write(message)
+	sum := mac.Sum(nil)
+	if protocol == fidoProtocolOne {
+		return sum[:16]
+	}
+	return sum
+}
+
+// encrypt 模拟平台侧 CTAP2 加密：protocol 2 使用随机 IV 并前置于密文，
+// protocol 1 使用零 IV；明文必须是整块。
+func (p *fidoCTAPTestPlatform) encrypt(t *testing.T, data []byte) []byte {
+	t.Helper()
+	if p.protocol == fidoProtocolTwo {
+		iv := make([]byte, aes.BlockSize)
+		if _, err := rand.Read(iv); err != nil {
+			t.Fatalf("生成 IV 失败: %v", err)
+		}
+		ciphertext := fidoCTAPTestAESCBC(t, p.aesKey, iv, data, true)
+		return append(iv, ciphertext...)
+	}
+	return fidoCTAPTestAESCBC(t, p.aesKey, make([]byte, aes.BlockSize), data, true)
+}
+
 func (p *fidoCTAPTestPlatform) decrypt(t *testing.T, data []byte) []byte {
 	t.Helper()
-	out, err := fidoAESCBC(p.aesKey, data, false)
-	if err != nil {
-		t.Fatalf("AES 解密失败: %v", err)
+	if p.protocol == fidoProtocolTwo {
+		if len(data) < 2*aes.BlockSize {
+			t.Fatalf("protocol 2 密文缺少随机 IV: %d 字节", len(data))
+		}
+		return fidoCTAPTestAESCBC(t, p.aesKey, data[:aes.BlockSize], data[aes.BlockSize:], false)
 	}
-	return out
+	return fidoCTAPTestAESCBC(t, p.aesKey, make([]byte, aes.BlockSize), data, false)
 }
 
 func (p *fidoCTAPTestPlatform) pinHashEnc(t *testing.T, pin string) []byte {
@@ -272,11 +313,13 @@ func (p *fidoCTAPTestPlatform) pinHashEnc(t *testing.T, pin string) []byte {
 
 func (p *fidoCTAPTestPlatform) newPinEnc(t *testing.T, pin string) []byte {
 	t.Helper()
-	return p.encrypt(t, fidoPad7816([]byte(pin)))
+	padded := make([]byte, fidoNewPinPaddedBytes)
+	copy(padded, []byte(pin))
+	return p.encrypt(t, padded)
 }
 
 func (p *fidoCTAPTestPlatform) auth(message []byte) []byte {
-	return fidoAuthCode(p.protocol, p.hmacKey, message)
+	return fidoCTAPTestAuthCode(p.protocol, p.hmacKey, message)
 }
 
 func fidoCTAPTestAgreement(t *testing.T, pin *fidoPinProtocol, verifier *fidoCTAPPinVerifier, protocol int) *fidoCTAPTestPlatform {
@@ -322,6 +365,41 @@ func fidoCTAPTestIssueToken(t *testing.T, pin *fidoPinProtocol, verifier *fidoCT
 	token := platform.decrypt(t, encrypted)
 	if len(token) != fidoTokenLength {
 		t.Fatalf("pinToken 长度不正确: %d", len(token))
+	}
+	return token
+}
+
+func fidoCTAPTestIssueTokenWithPerms(t *testing.T, pin *fidoPinProtocol, verifier *fidoCTAPPinVerifier, protocol int, pinText string, permissions byte, rpID string) []byte {
+	t.Helper()
+	platform := fidoCTAPTestAgreement(t, pin, verifier, protocol)
+	pinHashEnc := platform.pinHashEnc(t, pinText)
+	params := map[any]any{
+		1: protocol,
+		2: fidoCTAPClientPINGetTokenWithPerms,
+		3: platform.cose,
+		4: platform.auth(pinHashEnc),
+		6: pinHashEnc,
+		9: int(permissions),
+	}
+	if rpID != "" {
+		params[0x0A] = rpID
+	}
+	raw, err := fidoCTAPClientPIN(fidoCTAPTestEncode(t, params), pin, verifier)
+	if err != nil {
+		t.Fatalf("getPinUvAuthTokenUsingPinWithPermissions 失败: %v", err)
+	}
+	response := fidoCTAPTestDecode(t, raw)
+	encryptedValue, ok := fidoMapGet(response, 2)
+	if !ok {
+		t.Fatalf("带权限 token 响应缺少 2 键")
+	}
+	encrypted, ok := fidoCTAPAsBytes(encryptedValue)
+	if !ok {
+		t.Fatalf("带权限 token 类型不正确: %T", encryptedValue)
+	}
+	token := platform.decrypt(t, encrypted)
+	if len(token) != fidoTokenLength || !bytes.Equal(token, pin.pinTokenValue()) {
+		t.Fatalf("带权限 token 解密结果不一致")
 	}
 	return token
 }
@@ -529,7 +607,7 @@ func TestFidoCTAPGetInfo(t *testing.T) {
 	if !ok {
 		t.Fatalf("capabilities 不是 map")
 	}
-	checks := map[string]bool{"rk": true, "up": true, "uv": false, "plat": false, "clientPin": true}
+	checks := map[string]bool{"rk": true, "up": true, "uv": false, "plat": false, "clientPin": true, "pinUvAuthToken": true}
 	for key, want := range checks {
 		value, present := fidoMapGet(capabilities, key)
 		if !present {
@@ -594,6 +672,11 @@ func TestFidoCTAPGetInfo(t *testing.T) {
 	}
 	if clientPin, _ := clientPinValue.(bool); clientPin {
 		t.Fatalf("builtin 模式 clientPin 应为 false")
+	}
+	if tokenValue, present := fidoMapGet(builtinCaps, "pinUvAuthToken"); present {
+		if tokenSupported, _ := tokenValue.(bool); tokenSupported {
+			t.Fatalf("builtin 模式不应声明 pinUvAuthToken")
+		}
 	}
 
 	// ProcessMessage 的 GetInfo 响应帧：[0x00][CBOR]
@@ -846,6 +929,7 @@ func TestFidoCTAPClientPINProtocolFlows(t *testing.T) {
 				3: platform.cose,
 				4: platform.auth(pinHashEnc),
 				6: pinHashEnc,
+				9: int(fidoPermissionAll),
 			}), pin, verifier)
 			if err != nil {
 				t.Fatalf("getPINUvAuthTokenUsingPinWithPermissions 失败: %v", err)
@@ -858,6 +942,49 @@ func TestFidoCTAPClientPINProtocolFlows(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFidoCTAPMakeCredentialUsesWindowsSpecPinAuthKeys(t *testing.T) {
+	backend := &fidoCTAPTestFakeBackend{}
+	masterKey := bytes.Repeat([]byte{0x33}, 32)
+	pin := newFidoPinProtocol()
+	verifier := fidoCTAPTestNewVerifier().build()
+	session := &fidoCTAPSession{
+		Backend:     backend,
+		MasterKey:   masterKey,
+		Pin:         pin,
+		PinMode:     fidoCTAPPINModeClient,
+		PinVerifier: verifier,
+	}
+	challenge := sha256.Sum256([]byte("windows-native-pin"))
+	clientDataHash := challenge[:]
+	token := fidoCTAPTestIssueToken(t, pin, verifier, fidoProtocolTwo, "12345678")
+
+	// 按 Windows 实际发送的请求：字面键 0x08 = pinUvAuthParam，0x09 = pinUvAuthProtocol。
+	// 回归旧 bug：把 0x09/0x0A 当参数键会导致 0x33「pinUvAuthParam 格式不正确」。
+	params := fidoCTAPTestMakeCredParams(clientDataHash, "www.token2.com", "TOKEN2 FIDO2 Demo",
+		[]byte("token2_user_03bb7bec"), true)
+	params[8] = fidoCTAPTestAuthCode(fidoProtocolTwo, token, clientDataHash)
+	params[9] = fidoProtocolTwo
+	raw, err := session.Handle(fidoCTAPCommandMakeCredential, fidoCTAPTestEncode(t, params))
+	if err != nil {
+		t.Fatalf("规范键位的 makeCredential 失败: %v", err)
+	}
+	credID, _, _ := fidoCTAPTestParseAttestation(t, raw)
+	if len(credID) != 32 {
+		t.Fatalf("credentialId 长度 = %d", len(credID))
+	}
+	if len(backend.addedMeta) != 1 {
+		t.Fatalf("凭据写入数量 = %d", len(backend.addedMeta))
+	}
+
+	// 旧的错误键位（0x09 放 HMAC、0x0A 放协议号）不能再被接受为 PIN 认证。
+	oldParams := fidoCTAPTestMakeCredParams(clientDataHash, "old.example", "Old",
+		[]byte("old-user"), true)
+	oldParams[9] = fidoCTAPTestAuthCode(fidoProtocolTwo, token, clientDataHash)
+	oldParams[10] = fidoProtocolTwo
+	_, err = session.Handle(fidoCTAPCommandMakeCredential, fidoCTAPTestEncode(t, oldParams))
+	fidoCTAPTestExpectCode(t, err, fidoCTAPStatusPINRequired)
 }
 
 func TestFidoCTAPClientPINAuthForCredentialCommands(t *testing.T) {
@@ -992,6 +1119,128 @@ func TestFidoCTAPClientPINAuthForCredentialCommands(t *testing.T) {
 	if _, err := sessionBuiltin.Handle(fidoCTAPCommandGetAssertion, fidoCTAPTestEncode(t, gaParams)); err != nil {
 		t.Fatalf("builtin 模式 getAssertion 失败: %v", err)
 	}
+}
+
+// CTAP2.1 权限模型：getPinUvAuthTokenUsingPinWithPermissions 签发的 token
+// 必须按其权限位与 permissions RP ID 限制用途，同一 token 可在会话内复用，
+// 重新签发 token / 重新协商密钥 / dropToken 后旧 token 立即失效。
+func TestFidoCTAP2_1TokenPermissionsReuseAndInvalidation(t *testing.T) {
+	backend := &fidoCTAPTestFakeBackend{}
+	masterKey := bytes.Repeat([]byte{0x45}, 32)
+	pin := newFidoPinProtocol()
+	verifier := fidoCTAPTestNewVerifier().build()
+	session := &fidoCTAPSession{
+		Backend:     backend,
+		MasterKey:   masterKey,
+		Pin:         pin,
+		PinMode:     fidoCTAPPINModeClient,
+		PinVerifier: verifier,
+	}
+	exampleID, _ := fidoCTAPTestCreateCredential(t, backend, masterKey, "example.com", []byte("user-a"))
+	otherID, _ := fidoCTAPTestCreateCredential(t, backend, masterKey, "other.example", []byte("user-b"))
+	hashFor := func(label string) []byte {
+		sum := sha256.Sum256([]byte(label))
+		return sum[:]
+	}
+	signMC := func(token, hash []byte, rp string, user []byte) map[any]any {
+		params := fidoCTAPTestMakeCredParams(hash, rp, "RP", user, true)
+		params[fidoCTAPMCPinUvAuthParam] = fidoAuthCode(fidoProtocolTwo, token, hash)
+		params[fidoCTAPMCPinUvAuthProtocol] = fidoProtocolTwo
+		return params
+	}
+	signGA := func(token, hash []byte, rp string, credID []byte) map[any]any {
+		params := map[any]any{
+			1: rp,
+			2: hash,
+			3: []any{map[any]any{"type": "public-key", "id": credID}},
+		}
+		params[fidoCTAPGAPinUvAuthParam] = fidoAuthCode(fidoProtocolTwo, token, hash)
+		params[fidoCTAPGAPinUvAuthProtocol] = fidoProtocolTwo
+		return params
+	}
+
+	// 0x09 必须带非零且受支持的 permissions，RP ID 类型也需合法。
+	platform := fidoCTAPTestAgreement(t, pin, verifier, fidoProtocolTwo)
+	pinHashEnc := platform.pinHashEnc(t, "12345678")
+	base := map[any]any{
+		1: fidoProtocolTwo,
+		2: fidoCTAPClientPINGetTokenWithPerms,
+		3: platform.cose,
+		4: platform.auth(pinHashEnc),
+		6: pinHashEnc,
+	}
+	for _, bad := range []map[any]any{
+		{1: fidoProtocolTwo, 2: fidoCTAPClientPINGetTokenWithPerms, 3: platform.cose, 6: pinHashEnc},
+		func() map[any]any { m := fidoCTAPTestCloneMap(base); m[9] = 0; return m }(),
+		func() map[any]any { m := fidoCTAPTestCloneMap(base); m[9] = 0x04; return m }(),
+		func() map[any]any { m := fidoCTAPTestCloneMap(base); m[9] = 0x100; return m }(),
+		func() map[any]any { m := fidoCTAPTestCloneMap(base); m[9] = 3; m[0x0A] = 123; return m }(),
+	} {
+		_, err := fidoCTAPClientPIN(fidoCTAPTestEncode(t, bad), pin, verifier)
+		fidoCTAPTestExpectCode(t, err, fidoCTAPStatusInvalidParameter)
+	}
+
+	// 仅 GA 权限且绑定 example.com：MC 被拒，GA 仅限该 RP，且可重复使用。
+	gaToken := fidoCTAPTestIssueTokenWithPerms(t, pin, verifier, fidoProtocolTwo, "12345678", fidoPermissionGA, "example.com")
+	hash := hashFor("ga-example")
+	_, err := session.Handle(fidoCTAPCommandMakeCredential, fidoCTAPTestEncode(t,
+		signMC(gaToken, hash, "example.com", []byte("u1"))))
+	fidoCTAPTestExpectCode(t, err, fidoCTAPStatusPINAuthInvalid)
+	for i := 0; i < 2; i++ {
+		next := hashFor(fmt.Sprintf("ga-example-%d", i))
+		if _, err := session.Handle(fidoCTAPCommandGetAssertion, fidoCTAPTestEncode(t,
+			signGA(gaToken, next, "example.com", exampleID))); err != nil {
+			t.Fatalf("第 %d 次复用 GA token 失败: %v", i, err)
+		}
+	}
+	_, err = session.Handle(fidoCTAPCommandGetAssertion, fidoCTAPTestEncode(t,
+		signGA(gaToken, hashFor("ga-other"), "other.example", otherID)))
+	fidoCTAPTestExpectCode(t, err, fidoCTAPStatusPINAuthInvalid)
+
+	// 仅 MC 权限：GA 被拒，MC 可以连续复用。
+	mcToken := fidoCTAPTestIssueTokenWithPerms(t, pin, verifier, fidoProtocolTwo, "12345678", fidoPermissionMC, "")
+	_, err = session.Handle(fidoCTAPCommandGetAssertion, fidoCTAPTestEncode(t,
+		signGA(mcToken, hashFor("ga-mc"), "example.com", exampleID)))
+	fidoCTAPTestExpectCode(t, err, fidoCTAPStatusPINAuthInvalid)
+	for i := 0; i < 2; i++ {
+		h := hashFor(fmt.Sprintf("mc-%d", i))
+		if _, err := session.Handle(fidoCTAPCommandMakeCredential, fidoCTAPTestEncode(t,
+			signMC(mcToken, h, "example.com", []byte(fmt.Sprintf("m-user-%d", i))))); err != nil {
+			t.Fatalf("第 %d 次复用 MC token 失败: %v", i, err)
+		}
+	}
+
+	// MC|GA 无 RP 绑定：GA 可用于任意 RP。
+	allToken := fidoCTAPTestIssueTokenWithPerms(t, pin, verifier, fidoProtocolTwo, "12345678", fidoPermissionAll, "")
+	if _, err := session.Handle(fidoCTAPCommandGetAssertion, fidoCTAPTestEncode(t,
+		signGA(allToken, hashFor("all-other"), "other.example", otherID))); err != nil {
+		t.Fatalf("无 RP 绑定的 GA 失败: %v", err)
+	}
+
+	// 重新签发新 token 后旧 token 立即失效。
+	if _, err := session.Handle(fidoCTAPCommandGetAssertion, fidoCTAPTestEncode(t,
+		signGA(gaToken, hashFor("stale-ga"), "example.com", exampleID))); err == nil {
+		t.Fatal("旧 GA token 在新 token 签发后仍被接受")
+	} else {
+		fidoCTAPTestExpectCode(t, err, fidoCTAPStatusPINAuthInvalid)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := session.Handle(fidoCTAPCommandGetAssertion, fidoCTAPTestEncode(t,
+			signGA(allToken, hashFor(fmt.Sprintf("new-all-%d", i)), "example.com", exampleID))); err != nil {
+			t.Fatalf("新 token 连续使用失败: %v", err)
+		}
+	}
+
+	// 重新 getKeyAgreement 或 dropToken 后 token 失效，必须重新走 PIN。
+	fidoCTAPTestAgreement(t, pin, verifier, fidoProtocolTwo)
+	_, err = session.Handle(fidoCTAPCommandGetAssertion, fidoCTAPTestEncode(t,
+		signGA(allToken, hashFor("after-agree"), "example.com", exampleID)))
+	fidoCTAPTestExpectCode(t, err, fidoCTAPStatusPINRequired)
+	refreshed := fidoCTAPTestIssueTokenWithPerms(t, pin, verifier, fidoProtocolTwo, "12345678", fidoPermissionGA, "")
+	pin.dropToken()
+	_, err = session.Handle(fidoCTAPCommandGetAssertion, fidoCTAPTestEncode(t,
+		signGA(refreshed, hashFor("after-drop"), "example.com", exampleID)))
+	fidoCTAPTestExpectCode(t, err, fidoCTAPStatusPINRequired)
 }
 
 func TestFidoCTAPHandleErrorMapping(t *testing.T) {

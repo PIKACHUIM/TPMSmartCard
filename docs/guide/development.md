@@ -11,7 +11,7 @@
 | 界面 | **nsgo v0.7.0** 原生 GUI，布局、主题与文案由 `resources/Config/*.json`、`resources/Config/locales/*.json` 驱动 |
 | 卡片操作 | `tpmvscmgr` + OpenSC（随包）+ Go 原生 PnP / SetupAPI / DPAPI / 加密实现；证书流程调用 `certutil` / `certreq` |
 | 备份还原 | Go 原生 `.tsb`（zip）打包 / 还原、DPAPI 加解密与令牌借用（`desktop/internal/backend/tsb_*.go`） |
-| 打包 | 唯一入口 `desktop/package.go`，产物目录 `build/package/win-x64`（arm64 为 `build/package/win-arm64`）；Inno Setup 6.5+ 出安装器 |
+| 打包 | 唯一入口 `desktop/package.go`，产物目录 `artifacts/package/win-x64`（arm64 为 `artifacts/package/win-arm64`）；Inno Setup 6.5+ 出安装器 |
 
 ```
 desktop/                纯 Go 桌面程序（唯一发布实现）
@@ -21,14 +21,19 @@ desktop/                纯 Go 桌面程序（唯一发布实现）
 ├─ internal/startup/    开机自启、OpenSC 安装与本地化辅助
 ├─ package.go           纯 Go 打包器（唯一打包入口，含资源注入与运行期复制）
 └─ packaging/           打包器集成测试
-Config/                 界面布局与文案（*.json、desktop.json）、locales、字体、图标、tsb.reg、cacert
-OpenSC/                 随包 OpenSC 工具与 MSI
-Import/                 TPMImport 运行期（顶层为 x64；arm64/ 为 arm64 宿主）
-Fido/                   x64 FIDO2 运行期（fido-go.exe、usbip/；src/ 不打包）
+resources/              随包运行资源（与打包产物布局一致）
+├─ Config/              文案与配置（desktop.json、global.json、locales）、字体、图标、tsb.reg、cacert
+├─ OpenSC/              随包 OpenSC 工具与 MSI
+├─ Import/              TPMImport 运行期（顶层为 x64；arm64/ 为 arm64 宿主）
+├─ Fido/                x64 FIDO2 运行期（fido-go.exe、usbip/；src/ 含源码，不打包）
+├─ Setups/              安装包编译前置（VC++ 运行库；不随绿色包分发）
+└─ SSHCardAgent.exe     x64 可选 SSH 密钥代理
 install.iss             Inno Setup 安装脚本
-Builds/                 安装器 / 签名 / 校验脚本
+scripts/                安装器 / 签名 / 校验脚本
+artifacts/              本地构建产物（.gitignore；默认输出 artifacts/package/win-*）
+release/                发布产物与备份（.gitignore）
 .github/workflows/      CI：x64 发布、arm64 发布、文档站
-docs/                   文档（含本站）
+docs/                   文档（含本站；docs/readmes/ 多语言 README，docs/public/images/ 图片）
 ```
 
 模块职责的完整划分见[架构说明 §3](/architecture#_3-模块分层)。
@@ -62,31 +67,31 @@ go mod download
 |---|---|
 | `TPMSMART_VERSION` | 版本号注入：打包时要求两段数字（如 `2.1` / `v2.1`，默认 `2.0`）；也写入 TSB 清单工具版本 |
 | `TPMSMART_LANG` | 强制界面语言 |
-| `TPMSMART_HOME` | 覆盖 TSB 诊断时查找 `OpenSC\` 工具的根目录 |
+| `TPMSMART_HOME` | 覆盖 TSB 诊断时查找 `resources\OpenSC\` 工具的安装根目录 |
 | `TPMSMART_SIGN_SKIP` / `TPMSMART_SIGN_REQUIRED` | 控制签名跳过 / 强制签名（CI 用） |
 
 ## 4. 打包与发布
 
 | 方式 | 命令 | 产物 |
 |---|---|---|
-| **纯 Go（唯一打包入口）** | `cd desktop` 后 `go run package.go -out ../build/package/win-x64`（arm64 用 `../build/package/win-arm64`，可选 `-arch amd64\|arm64`） | `build/package/win-x64/` 或 `build/package/win-arm64/`（输出目录必须不存在）；设置 `TPMSMART_VERSION` 注入版本 |
-| 安装包 | `Builds/Build-Installer.ps1`（内部调 `iscc install.iss`，需要 Inno Setup 6.5+） | `dist\<PackageName>-setup.exe`，默认 `TPMSmartCard-v<版本>-winnt-x64-setup.exe`（如 `TPMSmartCard-v2.0-winnt-x64-setup.exe`） |
-| 签名 | `Builds/Sign-Windows.ps1` + `CertumSigning.ps1` | signtool + Certum 云签名，TSA `time.certum.pl`；未配置证书时优雅跳过，`TPMSMART_SIGN_REQUIRED=1` 时失败 |
+| **纯 Go（唯一打包入口）** | `cd desktop` 后 `go run package.go -out ../artifacts/package/win-x64`（arm64 用 `../artifacts/package/win-arm64`，可选 `-arch amd64\|arm64`） | `artifacts/package/win-x64/` 或 `artifacts/package/win-arm64/`（输出目录必须不存在）；设置 `TPMSMART_VERSION` 注入版本 |
+| 安装包 | `scripts/Build-Installer.ps1`（内部调 `iscc install.iss`，需要 Inno Setup 6.5+） | `release\<PackageName>-setup.exe`，默认 `TPMSmartCard-v<版本>-winnt-x64-setup.exe`（如 `TPMSmartCard-v2.0-winnt-x64-setup.exe`） |
+| 签名 | `scripts/Sign-Windows.ps1` + `CertumSigning.ps1` | signtool + Certum 云签名，TSA `time.certum.pl`；未配置证书时优雅跳过，`TPMSMART_SIGN_REQUIRED=1` 时失败 |
 
 * **纯 Go 打包细节**：
   * `desktop/package.go` 在 `desktop/` 目录执行，`-out` 指定的目录**必须尚不存在**；
   * `-arch` 支持 `amd64`（默认当前构建机架构）与 `arm64`；**不接受 `x86`**，`-compat` 会明确报错退出；
   * 可选环境变量 `TPMSMART_VERSION` 必须是两段数字（可带 `v` 前缀，如 `2.1` / `v2.1`，默认 `2.0`），通过 `-ldflags` 注入 `tpmsmartcard/desktop/internal/backend.version`；三段版本号会被拒绝；
-  * 产物：根目录 `SmartCardAPP.exe`；`resources/` 下含 `Config/`（locales、myfont、iconer、`desktop.json`、`global.json`、`tsb.reg`、`cacert` 等全量）、`OpenSC/`、按架构的 `Import/`（含 `TPMImport.exe`）、x64 的 `Fido/`（`fido-go.exe` + `usbip/`，不含 `src/`）与 x64 的 `SSHCardAgent.exe`（存在时）；`licenses/` 下含 `LICENSE`、`nsgo-LICENSE.txt`、`nsgo-NOTICE.txt`、`lucide-LICENSE.txt`；
+  * 产物：根目录 `SmartCardAPP.exe`；`resources/` 下含 `Config/`（locales、myfont、iconer、`desktop.json`、`global.json`、`tsb.reg`、`cacert` 等全量）、`OpenSC/`、按架构的 `Import/`（含 `TPMImport.exe`）、x64 的 `resources/Fido/`（`fido-go.exe` + `usbip/`，不含 `src/`）与 x64 的 `SSHCardAgent.exe`（存在时）；`licenses/` 下含 `LICENSE`、`nsgo-LICENSE.txt`、`nsgo-NOTICE.txt`、`lucide-LICENSE.txt`；
   * arm64 包省略 `resources/SSHCardAgent.exe` 与 `resources/Fido/` 运行期；产物为纯 Go 单进程程序，不依赖 Python。
 * **版本号规则**：始终两段数字 `X.Y`，Git 标签带 `v`（如 `v2.1`）；安装包内部四段版本由 `install.iss` 的 `TPMSMART_VERSION4` 或默认补 `.0.0` 得到（如 `2.1.0.0`）。
-* **安装包环境变量**（`install.iss`）：`TPMSMART_VERSION`（默认 `2.0`）、`TPMSMART_VERSION4`、`TPMSMART_PACKAGENAME`（默认 `TPMSmartCard-v<版本>-winnt-x64`，如 `TPMSmartCard-v2.0-winnt-x64`）、`TPMSMART_BUILDDIR`（默认 `build\package\win-x64`）、`TPMSMART_ARCH`（`x64` / `arm64`）。
+* **安装包环境变量**（`install.iss`）：`TPMSMART_VERSION`（默认 `2.0`）、`TPMSMART_VERSION4`、`TPMSMART_PACKAGENAME`（默认 `TPMSmartCard-v<版本>-winnt-x64`，如 `TPMSmartCard-v2.0-winnt-x64`）、`TPMSMART_BUILDDIR`（默认 `artifacts\package\win-x64`）、`TPMSMART_ARCH`（`x64` / `arm64`）。
 * **CI 工作流**：
 
   | 工作流 | 触发 | 产物 |
   |---|---|---|
   | `build-client-release.yml` | push `main` → 覆盖发布到滚动预发布 `beta`；手动触发可发正式 Release（可草稿） | x64 绿色版 zip + Inno 安装包；含版本唯一性校验；Certum 签名需三个 Secrets 配齐 |
-  | `build-client-release-arm64.yml` | 改动 `desktop/**`、`Config/**` 等路径的 push `main`；手动触发可 beta / release / 仅构建 | Windows 11 ARM64 绿色版 zip + 安装包（当前不签名） |
+  | `build-client-release-arm64.yml` | 改动 `desktop/**`、`resources/Config/**` 等路径的 push `main`；手动触发可 beta / release / 仅构建 | Windows 11 ARM64 绿色版 zip + 安装包（当前不签名） |
   | `build-docs.yml` | 改动 `docs/**` 等 | 文档站（GitHub Pages），见 [文档站部署](/guide/deploy-docs) |
 
   > 已移除：`build-client-release-x86.yml` 与 `build-client-nuitka.yml`（x86 / Nuitka 线已取消）。
@@ -98,8 +103,8 @@ go mod download
 2. **结果要三段可读**：结论（可执行的一句话）+ 逐条日志（过程）+ 现场诊断（可复核的事实），
    并落盘到 `%APPDATA%\TPMSmartCard\logs\`。成功的重复细节收敛成一行，失败保留完整原因。
 3. **Win32 互操作**：统一使用 `golang.org/x/sys/windows` 的句柄与指针类型，避免把 64 位句柄或指针截断成 32 位；跨 API 传递的字节数组保持明确长度与类型。
-4. **权限**：主程序为 `asInvoker` 清单，需要管理员的功能（建卡 / 删卡 / TSB 还原等）在程序内检查权限并给出明确提示，缺权限时不能崩溃。
-5. **多语言**：新增界面文案必须走 `Config/locales/*.json`（新界面还可能涉及 `Config/desktop.json`），键名遵循既有前缀
+4. **权限**：主程序为 `requireAdministrator` 清单，正常启动由 Windows 请求管理员权限；`--service` 模式供开机自启服务使用，不初始化界面。需要管理员的功能在程序内仍校验权限并提示。
+5. **多语言**：新增界面文案必须走 `resources/Config/locales/*.json`（新界面还可能涉及 `resources/Config/desktop.json`），键名遵循既有前缀
    （`msg_*` / `b_*` / `theme_*` / `web_*`），至少同步 `zh-Hans` / `zh-Hant` / `en`。
 6. **文档同步**：行为变化同时更新 `docs/` 下对应文档；过程与证据写进 `devlog-*`。
 7. **提交信息**：`type(scope): 中文描述`（`type` 用 `feat/fix/docs/build/chore` 等）。

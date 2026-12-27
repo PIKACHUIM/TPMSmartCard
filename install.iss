@@ -9,16 +9,18 @@
 ;    TPMSMART_VERSION4     写入安装包版本资源的 4 段版本号，如 2.0.0.0（默认按 AppVersion 补 .0.0）
 ;    TPMSMART_PACKAGENAME  产物基础名 = TPMSmartCard-<通道>-winnt-<架构>
 ;                          （<通道> 为 v<版本> 或 beta；默认 TPMSmartCard-v<版本>-winnt-x64，如 TPMSmartCard-v2.0-winnt-x64；安装包名在此基础上拼 -setup）
-;    TPMSMART_BUILDDIR     纯 Go 打包产物目录（由 desktop/package.go 生成，默认 build\package\win-x64；
-;                          arm64 为 build\package\win-arm64）
+;    TPMSMART_BUILDDIR     纯 Go 打包产物目录（由 desktop/package.go 生成，默认 artifacts\package\win-x64；
+;                          arm64 为 artifacts\package\win-arm64）
 ;
 ;  语言：简体中文 + 英文。中文语言包使用随仓库分发的 ChineseSimplified.isl
 ;        （Inno Setup 官方翻译，维护者 Zhenghan Yang），英文用 Inno 自带的
 ;        Default.isl；Inno 按系统 UI 语言自动选择，中文系统直接显示中文向导。
 ;
 ;  权限：PrivilegesRequired=admin —— 安装包必须由管理员运行（写入 Program Files、
-;        静默安装 OpenSC 的 MSI 都需要），双击时由 Windows 直接弹出 UAC 提权。
-;        主程序 SmartCardAPP.exe 为 asInvoker 清单（建卡等操作在程序内检查管理员权限并提示）。
+;        静默安装 OpenSC 的 MSI、创建开机自启服务都需要），双击时由 Windows 直接弹出 UAC 提权。
+;        主程序 SmartCardAPP.exe 为 requireAdministrator 清单，正常启动时由 Windows 请求管理员权限；
+;        开机自启通过 Windows 服务（TPMSmartCardAutoStart）在登录会话中以管理员令牌启动 GUI，
+;        不经过外壳提权，因此不会弹出 UAC。
 ;        SSH 密钥代理属于托盘程序，按原用户身份启动、不继承管理员权限。
 ;
 ;  组件（向导里可勾选，见 [Components]）：
@@ -47,8 +49,8 @@
 ;        SignTool / SignedUninstaller，Inno 会签名「卸载器 + setup.exe」，
 ;        并自行校验签名是否真的生效；
 ;      · 没有该变量时完全不签名（本地无证书/调试时直接 iscc install.iss 仍可用）。
-;    推荐用 Builds\Build-Installer.ps1 编译，它会解析证书、组装签名命令并注入；
-;    签名本身由 Builds\Sign-Windows.ps1 完成（signtool + Certum TSA 时间戳）。
+;    推荐用 scripts\Build-Installer.ps1 编译，它会解析证书、组装签名命令并注入；
+;    签名本身由 scripts\Sign-Windows.ps1 完成（signtool + Certum TSA 时间戳）。
 ; =============================================================================
 
 #define AppName "TPM VSC管理"
@@ -77,7 +79,7 @@
 ; ---- 纯 Go 打包输出目录 ---------------------------------------------------
 #define BuildDir GetEnv("TPMSMART_BUILDDIR")
 #if Len(BuildDir) == 0
-  #define BuildDir "build\package\win-x64"
+  #define BuildDir "artifacts\package\win-x64"
 #endif
 
 ; ---- 目标架构 -------------------------------------------------------------
@@ -110,9 +112,9 @@
 #define VcRedistPath GetEnv("TPMSMART_VCREDIST_PATH")
 #if Len(VcRedistPath) == 0
   #if TargetArch == "arm64"
-    #define VcRedistPath "Setups\Visual C++ Redistributable for Visual Studio 2015-2022 arm64\VC_redist.arm64.exe"
+    #define VcRedistPath "resources\Setups\Visual C++ Redistributable for Visual Studio 2015-2022 arm64\VC_redist.arm64.exe"
   #else
-    #define VcRedistPath "Setups\Visual C++ Redistributable for Visual Studio 2015-2022 x64\VC_redist.x64.exe"
+    #define VcRedistPath "resources\Setups\Visual C++ Redistributable for Visual Studio 2015-2022 x64\VC_redist.x64.exe"
   #endif
 #endif
 
@@ -123,19 +125,19 @@
 #endif
 
 ; ---- 代码签名 -------------------------------------------------------------
-; 由 Builds\Build-Installer.ps1（或 CI）设置；非空即表示启用签名，值 = 签名工具名
+; 由 scripts\Build-Installer.ps1（或 CI）设置；非空即表示启用签名，值 = 签名工具名
 ; （对应 ISCC /S<名字>=<命令> 里定义的那个工具，见文件头部说明）
 #define InnoSignToolName GetEnv("TPMSMART_SIGNTOOL")
 
 ; ---- Import 运行时的来源目录 ----------------------------------------------
-; 默认取仓库里的 Import\；启用签名时 Builds\Build-Installer.ps1 会把 Import 顶层文件
+; 默认取仓库里的 resources\Import\；启用签名时 scripts\Build-Installer.ps1 会把 Import 顶层文件
 ; 复制到临时目录、先给 TPMImport.exe 签好名，再把这个变量指过去。
 ; 这样做是因为 [Files] 的 SignTool 参数要求 Inno 6.5+（本机 6.4.2 会报
 ; "Unrecognized parameter name"），而且签名条目不压缩会白白撑大安装包；
 ; 让构建脚本在打包前签好，安装包本体仍可正常压缩。
 #define ImportDir GetEnv("TPMSMART_IMPORTDIR")
 #if Len(ImportDir) == 0
-  #define ImportDir "Import"
+  #define ImportDir "resources\Import"
 #endif
 
 [Setup]
@@ -159,9 +161,9 @@ DefaultGroupName={#AppName}
 UninstallDisplayIcon={app}\SmartCardAPP.exe
 UninstallDisplayName={#AppName}
 LicenseFile=LICENSE
-OutputDir=dist
+OutputDir=release
 OutputBaseFilename={#PackageName}-setup
-SetupIconFile=Config\iconer\icon02.ico
+SetupIconFile=resources\Config\iconer\icon02.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -188,7 +190,7 @@ SetupLogging=yes
 ; ---- 代码签名（Certum 云签名） --------------------------------------------
 ; 只有调用方通过 ISCC /S 定义并设置了 TPMSMART_SIGNTOOL 时才声明签名工具：
 ; Inno 会在签名工具执行后校验「文件确实带上了数字签名」，所以拿不到证书时
-; 不能走「跳过签名」的路子，必须在编译前就决定签还是不签（见 Builds\Build-Installer.ps1）。
+; 不能走「跳过签名」的路子，必须在编译前就决定签还是不签（见 scripts\Build-Installer.ps1）。
 ; SignedUninstaller=yes 让卸载器 uninst*.exe 也参与签名（否则它仍是未签名程序）。
 #if Len(InnoSignToolName) > 0
 SignTool={#InnoSignToolName}
@@ -218,7 +220,7 @@ english.CompOpenSc=OpenSC smart card middleware (recommended)
 english.CompAgent=SSH key agent (WinCryptSSHAgent)
 english.CompFido=FIDO2 / passkey support (virtual USB security key)
 english.TaskFidoDriver=Install the virtual USB bus driver now (required by FIDO2)
-english.TaskAutoStart=Start automatically at sign-in (loads the FIDO2 service in background)
+english.TaskAutoStart=Start automatically at boot via a Windows service (no UAC prompt)
 english.StatusFidoDriver=Installing the virtual USB bus driver...
 english.StatusVcRedist=Installing Microsoft Visual C++ 2015-2022 runtime...
 english.StatusOpenSc=Installing OpenSC (smart card middleware)...
@@ -245,7 +247,7 @@ chinesesimplified.CompOpenSc=OpenSC 智能卡中间件（推荐）
 chinesesimplified.CompAgent=SSH 密钥代理（WinCryptSSHAgent）
 chinesesimplified.CompFido=FIDO2 / 通行密钥支持（虚拟 USB 安全密钥）
 chinesesimplified.TaskFidoDriver=现在安装虚拟 USB 总线驱动（FIDO2 必需）
-chinesesimplified.TaskAutoStart=登录时自动启动（后台加载 FIDO2 服务）
+chinesesimplified.TaskAutoStart=开机自动启动（通过系统服务，无 UAC 提示）
 chinesesimplified.StatusFidoDriver=正在安装虚拟 USB 总线驱动...
 chinesesimplified.StatusVcRedist=正在安装 Visual C++ 2015-2022 运行库...
 chinesesimplified.StatusOpenSc=正在安装 OpenSC（智能卡中间件）...
@@ -285,7 +287,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "agenticon"; Description: "{cm:TaskAgentIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Components: agent; Flags: unchecked
 ; 选装「FIDO2」组件时，默认顺便把虚拟总线驱动装上（不装设备就不会出现）
 Name: "fidodriver"; Description: "{cm:TaskFidoDriver}"; GroupDescription: "{cm:GroupTasks}"; Components: fido
-; 登录自启：拉起主程序（托盘常驻），驱动已装时它会把 FIDO2 设备端一起启动
+; 开机自启：通过 Windows 服务（TPMSmartCardAutoStart，LocalSystem、自动启动）在
+; 用户登录会话里拉起主程序（托盘常驻），登录时不弹 UAC；勾选默认开启
 Name: "autostart"; Description: "{cm:TaskAutoStart}"; GroupDescription: "{cm:GroupTasks}"
 
 [Files]
@@ -297,8 +300,8 @@ Source: "{#BuildDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversio
 ; SSH 密钥代理：勾选「SSH 密钥代理」组件时才复制
 Source: "{#BuildDir}\resources\SSHCardAgent.exe"; DestDir: "{app}\resources"; Components: agent; Flags: ignoreversion skipifsourcedoesntexist
 ; TPMImport：程序运行时以相对路径调用 resources\Import\TPMImport.exe
-; 只收顶层运行时文件（不递归，避免把 Import\TPMImport 源码工程一起打进去）
-; 来源目录默认 Import\，带签名构建时由 Builds\Build-Installer.ps1 改成「已签名的临时目录」
+; 只收顶层运行时文件（不递归，避免把 resources\Import\TPMImport 源码工程一起打进去）
+; 来源目录默认 resources\Import\，带签名构建时由 scripts\Build-Installer.ps1 改成「已签名的临时目录」
 Source: "{#ImportDir}\TPMImport.exe"; DestDir: "{app}\resources\Import"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#ImportDir}\*.dll"; DestDir: "{app}\resources\Import"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#ImportDir}\*.json"; DestDir: "{app}\resources\Import"; Flags: ignoreversion skipifsourcedoesntexist
@@ -321,17 +324,17 @@ Name: "{autodesktop}\{cm:AgentShortcut}"; Filename: "{app}\resources\SSHCardAgen
 ; .tsb（智能卡备份文件）的文件类型关联中与安装路径相关的部分：
 ;   · 图标用主程序图标；
 ;   · 双击打开 = 用主程序还原（主程序收到 "%1" 后直接进入还原流程）。
-; 与安装路径无关的部分（.tsb -> ProgID、Content Type 等）在 Config\tsb.reg，
+; 与安装路径无关的部分（.tsb -> ProgID、Content Type 等）在 resources\Config\tsb.reg，
 ; 安装时用 reg import 合并（见下面 [Run] 段）。
 Root: HKA; Subkey: "Software\Classes\TPMSmartCard.Backup\DefaultIcon"; ValueType: string; ValueData: "{app}\resources\Config\iconer\icon02.ico"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\TPMSmartCard.Backup\shell\open\command"; ValueType: string; ValueData: """{app}\SmartCardAPP.exe"" ""%1"""; Flags: uninsdeletevalue
 
 [Run]
-; 合并 .tsb 文件类型注册（Config\tsb.reg）
+; 合并 .tsb 文件类型注册（resources\Config\tsb.reg）
 Filename: "{cmd}"; Parameters: "/c reg import ""{app}\resources\Config\tsb.reg"""; Flags: runhidden
-; 主程序为 asInvoker 清单：shellexec 让条目经过 Windows 外壳（AppInfo 服务）启动，
-; 以安装前的原用户身份运行；若系统组策略要求提权则仍由外壳处理。
-Filename: "{app}\SmartCardAPP.exe"; Description: "{cm:RunApp}"; Flags: postinstall nowait runasoriginaluser shellexec
+; 主程序清单为 requireAdministrator：安装器本身已提权，直接以管理员身份启动即可，
+; 不再经过 shellexec/runasoriginaluser，避免额外弹出一次 UAC。
+Filename: "{app}\SmartCardAPP.exe"; Description: "{cm:RunApp}"; Flags: postinstall nowait
 ; SSH 密钥代理是托盘程序，按原用户身份启动（不继承管理员权限）；
 ; 默认不勾选，且没勾选「SSH 密钥代理」组件（没装代理）时直接跳过
 Filename: "{app}\resources\SSHCardAgent.exe"; Description: "{cm:RunAgent}"; Components: agent; Flags: postinstall nowait runasoriginaluser unchecked skipifdoesntexist
@@ -339,6 +342,9 @@ Filename: "{app}\resources\SSHCardAgent.exe"; Description: "{cm:RunAgent}"; Comp
 Filename: "{#AppUrl}"; Description: "{cm:RunGithub}"; Flags: postinstall nowait shellexec unchecked
 
 [UninstallRun]
+; 开机自启服务先停止并删除（[Code] 的 CurUninstallStepChanged 里也会调用同一组 API 清理），
+; 防止卸载结束时服务又拉起主程序；服务不存在时忽略错误
+Filename: "{cmd}"; Parameters: "/c sc stop TPMSmartCardAutoStart >nul 2>&1 & sc delete TPMSmartCardAutoStart >nul 2>&1"; Flags: runhidden; RunOnceId: "DelAutoStartService"
 ; 主程序常驻托盘、代理常驻后台：卸载前先结束，避免文件占用
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im SmartCardAPP.exe"; Flags: runhidden; RunOnceId: "StopSmartCardApp"
 ; FIDO2 设备端进程（虚拟 USB 设备）也要先结束，否则 resources\Fido 目录删不掉
@@ -368,6 +374,61 @@ Type: filesandordirs; Name: "{app}\Caches"
 const
   VCRUNTIME_KEY = 'SOFTWARE\Microsoft\DevDiv\vc\Servicing\14.0\RuntimeMinimum';
   VCRUNTIME_MIN = '14.30.30704';
+
+  AUTOSTART_SERVICE_NAME = 'TPMSmartCardAutoStart';
+  AUTOSTART_SERVICE_DISPLAY = 'TPM VSC管理 开机自启';
+  SC_ALL_ACCESS = $F003F;
+  SC_CONNECT = $0001;
+  SVC_ALL_ACCESS = $F01FF;
+  SVC_WIN32_OWN_PROCESS = $10;
+  SVC_AUTO_START = 2;
+  SVC_ERROR_NORMAL = 1;
+  SVC_CONTROL_STOP = 1;
+  SVC_STOPPED = 1;
+  ERR_SERVICE_ALREADY_RUNNING = 1056;
+  ERR_SERVICE_MARKED_FOR_DELETE = 1072;
+  ERR_SERVICE_EXISTS = 1073;
+
+type
+  TServiceStatus = record
+    dwServiceType: Cardinal;
+    dwCurrentState: Cardinal;
+    dwControlsAccepted: Cardinal;
+    dwWin32ExitCode: Cardinal;
+    dwServiceSpecificExitCode: Cardinal;
+    dwCheckPoint: Cardinal;
+    dwWaitHint: Cardinal;
+  end;
+
+function OpenSCManagerW(lpMachineName, lpDatabaseName: String; dwDesiredAccess: Cardinal): THandle;
+  external 'OpenSCManagerW@advapi32.dll stdcall';
+function OpenServiceW(hSCManager: THandle; lpServiceName: String; dwDesiredAccess: Cardinal): THandle;
+  external 'OpenServiceW@advapi32.dll stdcall';
+function CreateServiceW(hSCManager: THandle; lpServiceName, lpDisplayName: String;
+  dwDesiredAccess, dwServiceType, dwStartType, dwErrorControl: Cardinal;
+  lpBinaryPathName, lpLoadOrderGroup: String; lpdwTagId: Cardinal;
+  lpDependencies, lpServiceStartName, lpPassword: String): THandle;
+  external 'CreateServiceW@advapi32.dll stdcall';
+function ChangeServiceConfigW(hService: THandle;
+  dwServiceType, dwStartType, dwErrorControl: Cardinal;
+  lpBinaryPathName, lpLoadOrderGroup: String; lpdwTagId: Cardinal;
+  lpDependencies, lpServiceStartName, lpPassword, lpDisplayName: String): Integer;
+  external 'ChangeServiceConfigW@advapi32.dll stdcall';
+function StartServiceW(hService: THandle; dwNumServiceArgs: Cardinal;
+  lpServiceArgVectors: Cardinal): Integer;
+  external 'StartServiceW@advapi32.dll stdcall';
+function ControlService(hService: THandle; dwControl: Cardinal;
+  var lpServiceStatus: TServiceStatus): Integer;
+  external 'ControlService@advapi32.dll stdcall';
+function QueryServiceStatus(hService: THandle;
+  var lpServiceStatus: TServiceStatus): Integer;
+  external 'QueryServiceStatus@advapi32.dll stdcall';
+function DeleteService(hService: THandle): Integer;
+  external 'DeleteService@advapi32.dll stdcall';
+function CloseServiceHandle(hSCObject: THandle): Integer;
+  external 'CloseServiceHandle@advapi32.dll stdcall';
+function Win32GetLastError(): Cardinal;
+  external 'GetLastError@kernel32.dll stdcall';
 
 var
   PrereqLog: String;
@@ -492,7 +553,7 @@ begin
     else
       PrereqFailed := True;
 #else
-    { 安装包里没有带运行库（arm64 的 VC_redist.arm64.exe 需要自己放进 Setups\ 下）：
+    { 安装包里没有带运行库（arm64 的 VC_redist.arm64.exe 需要自己放进 resources\Setups\ 下）：
       只提示，不视为失败 —— 大多数目标机已有运行库，缺了可手动装 }
     PrereqLog := PrereqLog + PrereqNote(CM('ItemVcRedist'), CM('StateNoRedist'));
 #endif
@@ -537,9 +598,52 @@ begin
        SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
+{ ---- 开机自启服务（advapi32 SCM API） -------------------------------------
+
+  服务由 LocalSystem 运行 SmartCardAPP.exe --service，服务启动后在活动用户
+  会话的交互桌面上用用户提升令牌拉起 GUI，登录时无需 UAC。 }
+
+procedure StopServiceHandle(hSvc: THandle);
+var
+  Status: TServiceStatus;
+  I: Integer;
+begin
+  if QueryServiceStatus(hSvc, Status) = 0 then
+    Exit;
+  if Status.dwCurrentState = SVC_STOPPED then
+    Exit;
+  ControlService(hSvc, SVC_CONTROL_STOP, Status);
+  for I := 1 to 50 do
+  begin
+    if QueryServiceStatus(hSvc, Status) = 0 then
+      Exit;
+    if Status.dwCurrentState = SVC_STOPPED then
+      Exit;
+    Sleep(100);
+  end;
+  Log('等待开机自启服务停止超时');
+end;
+
+procedure StopAutoStartService();
+var
+  Mgr, Svc: THandle;
+begin
+  Mgr := OpenSCManagerW('', '', SC_CONNECT);
+  if Mgr = 0 then
+    Exit;
+  Svc := OpenServiceW(Mgr, AUTOSTART_SERVICE_NAME, SVC_ALL_ACCESS);
+  if Svc <> 0 then
+  begin
+    StopServiceHandle(Svc);
+    CloseServiceHandle(Svc);
+  end;
+  CloseServiceHandle(Mgr);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  StopAutoStartService();
   StopRunningApps();
   InstallDependencies(NeedsRestart);
   if PrereqFailed then
@@ -574,40 +678,126 @@ begin
     Log('FIDO2 虚拟总线驱动安装完成');
 end;
 
-{ 登录自启：与程序「系统设置 - 启动与托盘」一致的写法（计划任务 + 最高权限，
-  登录时不弹 UAC）；计划任务失败才退回 HKCU 的 Run 键。 }
-procedure EnableAutoStart();
+{ 创建/更新并启动开机自启服务（已存在则先停止再改写 binPath/启动类型）。 }
+procedure ConfigureAutoStartService(hSvc: THandle; const BinPath: String);
 var
-  ResultCode: Integer;
-  ExePath: String;
-  Script: String;
+  Err: Cardinal;
 begin
-  if not WizardIsTaskSelected('autostart') then
-    exit;
-  ExePath := ExpandConstant('{app}\SmartCardAPP.exe');
-  Script :=
-    '$ErrorActionPreference=''Stop'';' +
-    '$a=New-ScheduledTaskAction -Execute ''' + ExePath +
-    ''' -Argument ''--minimized'';' +
-    '$t=New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;' +
-    '$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries' +
-    ' -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0)' +
-    ' -MultipleInstances IgnoreNew;' +
-    '$p=New-ScheduledTaskPrincipal -UserId $env:USERNAME' +
-    ' -LogonType Interactive -RunLevel Highest;' +
-    'Register-ScheduledTask -TaskName ''TPMSmartCard'' -Action $a -Trigger $t' +
-    ' -Settings $s -Principal $p -Force | Out-Null';
-  if (not Exec('powershell.exe',
-               '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
-               Script + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode))
-     or (ResultCode <> 0) then
+  StopServiceHandle(hSvc);
+  if ChangeServiceConfigW(hSvc, SVC_WIN32_OWN_PROCESS, SVC_AUTO_START,
+       SVC_ERROR_NORMAL, BinPath, '', 0, '', '', '', AUTOSTART_SERVICE_DISPLAY) = 0 then
   begin
-    Log('计划任务创建失败（退出码 ' + IntToStr(ResultCode) + '），改用注册表 Run 键');
-    RegWriteStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run',
-                        'TPMSmartCard', '"' + ExePath + '" --minimized');
+    Err := Win32GetLastError();
+    Log('更新开机自启服务配置失败，错误码 ' + IntToStr(Err));
   end
   else
-    Log('已创建登录自启计划任务 TPMSmartCard');
+    Log('已更新开机自启服务配置：' + BinPath);
+  if StartServiceW(hSvc, 0, 0) = 0 then
+  begin
+    Err := Win32GetLastError();
+    if Err <> ERR_SERVICE_ALREADY_RUNNING then
+      Log('启动开机自启服务失败，错误码 ' + IntToStr(Err));
+  end
+  else
+    Log('已启动开机自启服务');
+end;
+
+procedure EnableAutoStartService();
+var
+  Mgr, Svc: THandle;
+  BinPath: String;
+  Err: Cardinal;
+  I: Integer;
+begin
+  Mgr := OpenSCManagerW('', '', SC_ALL_ACCESS);
+  if Mgr = 0 then
+  begin
+    Log('OpenSCManagerW 失败，错误码 ' + IntToStr(Win32GetLastError()));
+    Exit;
+  end;
+  BinPath := '"' + ExpandConstant('{app}\SmartCardAPP.exe') + '" --service';
+  Svc := 0;
+  for I := 1 to 5 do
+  begin
+    Svc := OpenServiceW(Mgr, AUTOSTART_SERVICE_NAME, SVC_ALL_ACCESS);
+    if Svc <> 0 then
+      Break;
+    Svc := CreateServiceW(Mgr, AUTOSTART_SERVICE_NAME, AUTOSTART_SERVICE_DISPLAY,
+      SVC_ALL_ACCESS, SVC_WIN32_OWN_PROCESS, SVC_AUTO_START, SVC_ERROR_NORMAL,
+      BinPath, '', 0, '', '', '');
+    if Svc <> 0 then
+      Break;
+    Err := Win32GetLastError();
+    if (Err = ERR_SERVICE_EXISTS) or (Err = ERR_SERVICE_MARKED_FOR_DELETE) then
+    begin
+      Log('开机自启服务暂不可创建（错误码 ' + IntToStr(Err) + '），等待后重试');
+      Sleep(500);
+    end
+    else
+    begin
+      Log('CreateServiceW 失败，错误码 ' + IntToStr(Err));
+      Break;
+    end;
+  end;
+  if Svc <> 0 then
+  begin
+    ConfigureAutoStartService(Svc, BinPath);
+    CloseServiceHandle(Svc);
+  end;
+  CloseServiceHandle(Mgr);
+end;
+
+procedure RemoveAutoStartService();
+var
+  Mgr, Svc: THandle;
+  Err: Cardinal;
+begin
+  Mgr := OpenSCManagerW('', '', SC_CONNECT);
+  if Mgr = 0 then
+    Exit;
+  Svc := OpenServiceW(Mgr, AUTOSTART_SERVICE_NAME, SVC_ALL_ACCESS);
+  if Svc <> 0 then
+  begin
+    StopServiceHandle(Svc);
+    if DeleteService(Svc) = 0 then
+    begin
+      Err := Win32GetLastError();
+      if Err <> ERR_SERVICE_MARKED_FOR_DELETE then
+        Log('删除开机自启服务失败，错误码 ' + IntToStr(Err));
+    end
+    else
+      Log('已删除开机自启服务');
+    CloseServiceHandle(Svc);
+  end;
+  CloseServiceHandle(Mgr);
+end;
+
+procedure RemoveLegacyAutoStart();
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\schtasks.exe'), '/delete /tn "TPMSmartCard" /f', '',
+       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'TPMSmartCard');
+end;
+
+{ 开机自启：清理旧的计划任务/Run 键，再按任务勾选情况创建并启动服务或删除服务。 }
+procedure EnableAutoStart();
+begin
+  RemoveLegacyAutoStart();
+  if WizardIsTaskSelected('autostart') then
+    EnableAutoStartService()
+  else
+    RemoveAutoStartService();
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    RemoveAutoStartService();
+    RemoveLegacyAutoStart();
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

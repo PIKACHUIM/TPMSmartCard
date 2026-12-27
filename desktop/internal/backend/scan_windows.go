@@ -113,7 +113,7 @@ func scanReaders(run func(string, ...string) (string, error)) (Result, error) {
 			id := keys[idx[4]:idx[5]]
 			alg := strings.TrimSpace(keys[idx[2]:idx[3]] + " " + meta["ModLength"])
 			// 同一容器标签可出现在不同读卡器上，显示层的选择键必须包含所属卡片。
-			it := Item{ID: "slot:" + name + "\x1f" + id, Card: name, Kind: "key", Name: id, Summary: strings.TrimSpace(alg + "  " + meta["Usage"]), Fields: Values{"cert_guid": id, "cert_sign": alg, "key_usages": meta["Usage"]}}
+			it := Item{ID: "slot:" + name + "\x1f" + id, Card: name, Kind: "key", Name: id, Summary: strings.TrimSpace(alg + "  " + meta["Usage"]), Fields: Values{"cert_guid": id, "cert_sign": alg, "key_usages": meta["Usage"], "key_usage_raw": meta["Usage"]}}
 			certID := meta["ID"]
 			if certID == "" {
 				certID = strconv.Itoa(i)

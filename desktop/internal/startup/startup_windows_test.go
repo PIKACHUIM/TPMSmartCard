@@ -1,6 +1,7 @@
 package startup
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,5 +181,89 @@ func TestExitCodeText(t *testing.T) {
 	}
 	if got := exitCodeText(-1); got != "-" {
 		t.Errorf("exitCodeText(-1) = %q", got)
+	}
+}
+
+func TestFidoEntryUsesScheduledTaskWithoutUAC(t *testing.T) {
+	exe := `C:\Program Files\TPM VSC\SmartCardAPP.exe`
+	entry := fidoEntry(`C:\Temp`, exe)
+	if !entry.elevated {
+		t.Fatal("FIDO 自启应通过最高权限计划任务，避免登录时弹 UAC")
+	}
+	if entry.service {
+		t.Fatal("FIDO 自启不应复用主程序服务条目")
+	}
+	if entry.key != fidoTaskName || entry.command != exe {
+		t.Fatalf("FIDO 自启条目异常: %+v", entry)
+	}
+	if len(entry.args) != 1 || entry.args[0] != appMinimizedArg {
+		t.Fatalf("FIDO 自启参数异常: %v", entry.args)
+	}
+	script := scheduledTaskScript(entry.key, entry.command, entry.args)
+	for _, part := range []string{
+		"New-ScheduledTaskTrigger -AtLogOn",
+		"-Argument '--minimized'",
+		"-RunLevel Highest",
+		"Register-ScheduledTask -TaskName 'TPMSmartCardFido'",
+	} {
+		if !strings.Contains(script, part) {
+			t.Errorf("FIDO 计划任务脚本缺少 %q:\n%s", part, script)
+		}
+	}
+	fallback := fidoEntry(`C:\Temp`, "")
+	if fallback.command != filepath.Join(`C:\Temp`, "SmartCardAPP.exe") {
+		t.Fatalf("空程序路径时应回退到 root\\SmartCardAPP.exe: %q", fallback.command)
+	}
+}
+
+func TestEntriesIncludeFidoEntry(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	entries, _ := entriesFor(`C:\Temp`, `C:\Program Files\TPM VSC\SmartCardAPP.exe`, "")
+	if _, ok := entries["app"]; !ok {
+		t.Fatal("启动项缺少 app")
+	}
+	if entry, ok := entries["fido"]; !ok || entry.key != fidoTaskName {
+		t.Fatalf("启动项缺少 fido: %+v", entries)
+	}
+}
+
+func TestAppEntryUsesServiceMode(t *testing.T) {
+	entry := appEntry(`C:\Temp`, `C:\Program Files\TPM VSC\SmartCardAPP.exe`)
+	if !entry.service {
+		t.Fatal("主程序自启应走 Windows 服务模式")
+	}
+	if entry.key != appTaskName {
+		t.Fatalf("旧计划任务/Run 键名 = %q，期望 %q", entry.key, appTaskName)
+	}
+	if entry.command != `C:\Program Files\TPM VSC\SmartCardAPP.exe` {
+		t.Fatalf("服务可执行路径 = %q", entry.command)
+	}
+	if len(entry.args) != 1 || entry.args[0] != appMinimizedArg {
+		t.Fatalf("服务/旧启动参数异常：%v", entry.args)
+	}
+	agent := agentEntry(`C:\Temp\SSHCardAgent.exe`)
+	if agent.service {
+		t.Fatal("SSH 代理仍应使用原有计划任务/Run 键方式")
+	}
+}
+
+func TestStartupFailTextUsesServiceLocale(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "Config", "locales")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	locale := `{"msg_set_startup_service_fail":"开机自启服务设置失败：%s","msg_set_startup_fail":"旧失败文案"}`
+	if err := os.WriteFile(filepath.Join(dir, "zh-Hans.json"), []byte(locale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("TPMSMART_LANG", "zh-Hans")
+	got := startupFailText(root, "app", errors.New("拒绝访问"))
+	if got != "开机自启服务设置失败：拒绝访问" {
+		t.Fatalf("startupFailText() = %q", got)
+	}
+	if got := startupFailText(root, "agent", errors.New("x")); got != "旧失败文案" {
+		t.Fatalf("非服务动作文案 = %q", got)
 	}
 }

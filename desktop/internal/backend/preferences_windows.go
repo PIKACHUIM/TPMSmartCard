@@ -19,6 +19,7 @@ var choices = map[string][]string{
 	"appearance": {"system", "light", "dark"}, "font": {"system", "sarasa", "maple"},
 	"sidebar": {"folded", "expanded"}, "transparent": {"off", "on"},
 	"preset": {"minimal", "executive", "tech", "gold", "cute", "glass"},
+	"view":   {"list", "cards"},
 }
 
 func displayLanguage() string {

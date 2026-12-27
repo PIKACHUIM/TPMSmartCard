@@ -1,8 +1,11 @@
 package backend
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -392,6 +395,53 @@ func TestFidoServicesAndCredentialDeleteClear(t *testing.T) {
 	}
 }
 
+func TestFidoCardScopeClearByCardIdentity(t *testing.T) {
+	_, root := fidoTestEnv(t)
+	fidoTestCredential(t, "GUID-C1", "SER-C1", "Card One", "12345678", "one.example", "alice", "cred-1")
+	fidoTestCredential(t, "GUID-C1", "SER-C1", "Card One", "12345678", "two.example", "alice", "cred-2")
+	fidoTestCredential(t, "GUID-C2", "SER-C2", "Card Two", "12345678", "other.example", "bob", "cred-3")
+
+	labels := fidoTestLabels()
+	labels["msg_fido_clear_ok"] = "cleared %d credential(s)"
+	c := &Client{root: root, labels: labels}
+	r, _ := c.Call("services", nil)
+	if r.Error != "" || len(r.Items) != 3 {
+		t.Fatalf("services 失败: %+v", r)
+	}
+	if r.Items[0].Fields["fido_card_serial"] == "" || r.Items[0].Fields["fido_card_guid"] == "" || r.Items[0].Fields["fido_card_key"] == "" {
+		t.Fatalf("services 缺少卡片关联字段: %+v", r.Items[0].Fields)
+	}
+
+	// 未确认仍拒绝。
+	r, _ = c.Call("clear", Values{"scope": "card", "card": "Card One", "card_name": "Card One", "confirmed": ""})
+	if r.Error == "" {
+		t.Fatal("未确认的卡片清空应被拒绝")
+	}
+	// 按扫描卡的序列号（card_uuid）匹配并清空，只影响该卡。
+	r, _ = c.Call("clear", Values{"scope": "card", "card": "Microsoft Virtual Smart Card 0", "card_name": "Microsoft Virtual Smart Card 0", "uuid": "SER-C1", "confirmed": "1"})
+	if r.Error != "" || r.Message != "cleared 2 credential(s)" {
+		t.Fatalf("按序列号清空结果不符: %+v", r)
+	}
+	rows := fidoListCredentials()
+	if len(rows) != 1 || rows[0].Card != "Card Two" {
+		t.Fatalf("清空应只影响目标卡片: %+v", rows)
+	}
+	// 目标卡已有 0 条时保持幂等。
+	r, _ = c.Call("clear", Values{"scope": "card", "card_name": "Card One", "uuid": "SER-C1", "confirmed": "1"})
+	if r.Error != "" || r.Message != "cleared 0 credential(s)" {
+		t.Fatalf("空卡清空结果不符: %+v", r)
+	}
+	// 只有名称也能匹配旧凭据库。
+	fidoTestCredential(t, "GUID-C2", "SER-C2", "Card Two", "12345678", "third.example", "bob", "cred-4")
+	r, _ = c.Call("clear", Values{"scope": "card", "card": "Card Two", "confirmed": "1"})
+	if r.Error != "" || r.Message != "cleared 2 credential(s)" {
+		t.Fatalf("按名称清空结果不符: %+v", r)
+	}
+	if rows = fidoListCredentials(); len(rows) != 0 {
+		t.Fatalf("按名称清空后应无凭据: %+v", rows)
+	}
+}
+
 func TestFidoStartStopFailureSemantics(t *testing.T) {
 	_, root := fidoTestEnv(t)
 	// 缺少运行文件：真实 runtimeReady 检查临时 root（不存在 Fido 目录）。
@@ -564,6 +614,139 @@ func TestFidoCardForRequestAndDispatch(t *testing.T) {
 	}
 }
 
+func TestFidoFreshCardPromptsCardSelectionAndPIN(t *testing.T) {
+	_, root := fidoTestEnv(t)
+	svc := fidoIsolatedService(root, fidoTestLabels())
+	card := fidoCardIdentity{
+		Name: "Card New", UUID: "SER-NEW", Reader: 0, GUID: "GUID-NEW", Serial: "SER-NEW",
+		Key: fidoStoreCardKey("GUID-NEW", "SER-NEW", "Card New"), Enabled: true,
+	}
+	svc.cardScanFn = func() []fidoCardIdentity { return []fidoCardIdentity{card} }
+	if _, err := svc.updateSettings(map[string]any{"pin_mode": "clientpin"}); err != nil {
+		t.Fatal(err)
+	}
+	// 卡片 PIN 校验成功（不碰真实 OpenSC）。
+	if err := os.MkdirAll(filepath.Join(root, "OpenSC"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "OpenSC", "pkcs15-tool.exe"), []byte("fake"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	svc.runtime.runFn = func(_ time.Duration, _ string, _ string, input string, args ...string) (int, string, error) {
+		pin := strings.TrimSpace(input)
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "--pin" {
+				pin = args[i+1]
+			}
+		}
+		if pin == "12345678" {
+			return 0, "Verified PIN", nil
+		}
+		return 1, "Verification failed", nil
+	}
+
+	params, err := fidoCBOREncode(map[any]any{
+		1: make([]byte, 32),
+		2: map[any]any{"id": "www.token2.com", "name": "TOKEN2 FIDO2 Demo"},
+		3: map[any]any{"id": []byte("token2_user"), "name": "token2_user", "displayName": "token2_user"},
+		4: []any{map[any]any{"type": "public-key", "alg": fidoCTAPAlgorithmES256}},
+		7: map[any]any{"rk": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcPayload, _ := json.Marshal(map[string]any{"cbor_req": base64.StdEncoding.EncodeToString(params)})
+
+	// clientpin 模式下 PIN 完全交给 Windows 安全中心对话框：未绑定的新卡也必须
+	// 返回 platform_pin=true（不得带 cards 让 fido-go 再弹一个自定义 PIN 框）。
+	resp := svc.dispatchIPC(fidoIPCCmdMakeCredential, mcPayload)
+	if rv, _ := fidoAnyInt(resp["rv"]); rv != fidoCTAPStatusPINRequired {
+		t.Fatalf("全新卡片注册应先要求 PIN: %v", resp)
+	}
+	data, _ := resp["data"].(map[string]any)
+	if platform, _ := data["platform_pin"].(bool); !platform {
+		t.Fatalf("clientpin 模式应交回平台 PIN 对话框: %v", resp)
+	}
+	if cards, ok := data["cards"]; ok && cards != nil {
+		t.Fatalf("平台 PIN 流程不应携带选卡/弹窗数据: %v", data)
+	}
+
+	// 平台先查剩余次数：还没有 PIN 时按 CTAP 规范返回 PIN_NOT_SET(0x35)，
+	// 由平台走 setPIN 子命令把用户输入的 PIN 明文送进来。
+	pinResp := dispatchFidoClientPIN(t, svc, map[any]any{1: 2, 2: fidoCTAPClientPINGetRetries}, fidoCTAPStatusPINNotSet)
+	if pinResp != nil {
+		t.Fatal("getRetries 应返回 PIN_NOT_SET 错误")
+	}
+
+	// setPIN：模拟 Windows 对话框把 PIN 明文加密后送入，后端用卡片校验。
+	deviceKey := dispatchFidoGetKeyAgreement(t, svc, 2)
+	platform := fidoCTAPTestNewPlatform(t, 2, deviceKey)
+	wrongEnc := platform.newPinEnc(t, "00000000")
+	wrongResp := dispatchFidoClientPIN(t, svc, map[any]any{
+		1: 2, 2: fidoCTAPClientPINSetPIN, 3: platform.cose, 4: platform.auth(wrongEnc), 5: wrongEnc,
+	}, fidoCTAPStatusPINInvalid)
+	if wrongResp != nil {
+		t.Fatal("错误 PIN 的 setPIN 应被拒")
+	}
+	if store, err := fidoResolveStore(card.GUID, card.Serial, card.Name, false); err != nil || (store != nil && store.hasPinVerifier()) {
+		t.Fatalf("错误 PIN 不应写入 pin_verifier: %v %+v", err, store)
+	}
+
+	deviceKey = dispatchFidoGetKeyAgreement(t, svc, 2)
+	platform = fidoCTAPTestNewPlatform(t, 2, deviceKey)
+	goodEnc := platform.newPinEnc(t, "12345678")
+	_ = dispatchFidoClientPIN(t, svc, map[any]any{
+		1: 2, 2: fidoCTAPClientPINSetPIN, 3: platform.cose, 4: platform.auth(goodEnc), 5: goodEnc,
+	}, 0)
+	store, err := fidoResolveStore(card.GUID, card.Serial, card.Name, false)
+	if err != nil || store == nil {
+		t.Fatalf("未创建凭据库: %v", err)
+	}
+	if !store.bound() || !store.hasPinVerifier() || !store.checkPinVerifier(fidoPinDigest("12345678")) {
+		t.Fatal("setPIN 成功后应写入 guard 与 pin_verifier")
+	}
+	if got := dispatchFidoGetRetries(t, svc); got != 8 {
+		t.Fatalf("setPIN 成功后重试次数应恢复 8: %d", got)
+	}
+
+	// 平台拿 pinToken 后重试 MakeCredential（带 pinUvAuthParam），注册成功。
+	deviceKey = dispatchFidoGetKeyAgreement(t, svc, 2)
+	platform = fidoCTAPTestNewPlatform(t, 2, deviceKey)
+	token := dispatchFidoGetToken(t, svc, platform, 2, "12345678")
+	if len(token) != fidoTokenLength {
+		t.Fatalf("pinToken 长度不正确: %d", len(token))
+	}
+	signed := map[any]any{
+		1: make([]byte, 32),
+		2: map[any]any{"id": "www.token2.com", "name": "TOKEN2 FIDO2 Demo"},
+		3: map[any]any{"id": []byte("token2_user"), "name": "token2_user", "displayName": "token2_user"},
+		4: []any{map[any]any{"type": "public-key", "alg": fidoCTAPAlgorithmES256}},
+		7: map[any]any{"rk": true},
+		8: fidoAuthCode(2, token, make([]byte, 32)),
+		9: 2,
+	}
+	signedRaw, _ := fidoCBOREncode(signed)
+	signedPayload, _ := json.Marshal(map[string]any{"cbor_req": base64.StdEncoding.EncodeToString(signedRaw)})
+	resp = dispatchFidoIPCTimed(t, svc, fidoIPCCmdMakeCredential, signedPayload, 2*time.Second)
+	if rv, _ := fidoAnyInt(resp["rv"]); rv != 0 {
+		t.Fatalf("带 pinUvAuthParam 的注册失败: %v", resp)
+	}
+	if store, err = fidoResolveStore(card.GUID, card.Serial, card.Name, false); err != nil || store == nil || len(store.credentials()) != 1 {
+		t.Fatalf("凭据未写入: %v %+v", err, store)
+	}
+
+	// 会话失效后，已绑定卡片回到平台 PIN 流程（platform_pin=true）。
+	svc.invalidate(true)
+	resp = svc.dispatchIPC(fidoIPCCmdMakeCredential, mcPayload)
+	data, _ = resp["data"].(map[string]any)
+	if rv, _ := fidoAnyInt(resp["rv"]); rv != fidoCTAPStatusPINRequired {
+		t.Fatalf("会话失效后应要求 PIN: %v", resp)
+	}
+	if platform, _ := data["platform_pin"].(bool); !platform {
+		t.Fatalf("已绑定卡片应走平台 PIN 流程: %v", resp)
+	}
+}
+
 func TestFidoRewrapAndInvalidateLocalBranches(t *testing.T) {
 	_, root := fidoTestEnv(t)
 	key, _ := fidoTestCredential(t, "GUID-RE", "SER-RE", "Rewrap Card", "12345678", "rewrap.example", "alice", "cred-re")
@@ -652,6 +835,12 @@ func TestFidoRewrapAndInvalidateLocalBranches(t *testing.T) {
 	ok, text = svc.rewrapAfterPinChange("Empty Card", "12345678", "87654321")
 	if !ok || !strings.Contains(text, "该卡没有 FIDO2 凭据，无需处理") {
 		t.Fatalf("无凭据卡应直接成功: %v %q", ok, text)
+	}
+	// 无凭据卡改 PIN 后也要建立 verifier / guard，作为平台不发 setPIN 时的兜底。
+	emptyReload, err := fidoLoadStore(fidoStoreCardKey("GUID-EMPTY", "SER-EMPTY", "Empty Card"))
+	if err != nil || emptyReload == nil || !emptyReload.bound() || !emptyReload.hasPinVerifier() ||
+		!emptyReload.checkPinVerifier(fidoPinDigest("87654321")) {
+		t.Fatalf("无凭据卡改 PIN 后未建立 FIDO PIN 材料: %v %+v", err, emptyReload)
 	}
 
 	// invalidate：清卡片缓存与运行会话（fido.invalidate 走 Go）。

@@ -11,8 +11,8 @@ import (
 func TestSelectTargets(t *testing.T) {
 	repo := filepath.Join(`C:\`, "Repo")
 	out := filepath.Join(`D:\`, "OutDir")
-	oldPkg := filepath.Join(repo, "build", "go-unified-package")
-	newPkg := filepath.Join(repo, "build", "package", "win-x64")
+	oldPkg := filepath.Join(repo, "artifacts", "go-unified-package")
+	newPkg := filepath.Join(repo, "artifacts", "package", "win-x64")
 	otherRepo := filepath.Join(`C:\`, "OtherRepo")
 
 	processes := []Process{
@@ -54,7 +54,7 @@ func TestSelectTargets(t *testing.T) {
 func TestSelectTargetsWithoutAppDoesNotKillFido(t *testing.T) {
 	repo := filepath.Join(`C:\`, "Repo")
 	processes := []Process{
-		{PID: 1, Name: "fido-go.exe", Path: filepath.Join(repo, "Fido", "fido-go.exe")},
+		{PID: 1, Name: "fido-go.exe", Path: filepath.Join(repo, "resources", "Fido", "fido-go.exe")},
 	}
 	if got := SelectTargets(processes, repo); len(got) != 0 {
 		t.Fatalf("没有运行中的 SmartCardAPP.exe 时不应结束 fido-go.exe：%+v", got)

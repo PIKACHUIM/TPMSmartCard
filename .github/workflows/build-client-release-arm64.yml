@@ -11,7 +11,7 @@ name: Build Client (Go arm64)
 #     所以包里带的 OpenSC 工具仍是 x64 版，靠 **Windows 11 的 x64 仿真**运行；
 #     Windows 10 ARM64 只有 x86 仿真，跑不了这些 x64 工具。
 #
-# arm64 包需要的 Import\arm64\TPMImport.exe 由仓库提供；SSH 代理没有 arm64 版，
+# arm64 包需要的 resources\Import\arm64\TPMImport.exe 由仓库提供；SSH 代理没有 arm64 版，
 # 该组件不打包。
 #
 # 签名：arm64 runner 上能否安装/登录 Certum SimplySign 尚未验证，
@@ -21,14 +21,14 @@ on:
     branches: [ main ]
     paths:
       - 'desktop/**'
-      - 'Config/**'
-      - 'OpenSC/**'
-      - 'Import/**'
+      - 'resources/Config/**'
+      - 'resources/OpenSC/**'
+      - 'resources/Import/**'
       - 'LICENSE'
       - 'install.iss'
-      - 'Builds/Build-Installer.ps1'
-      - 'Builds/Ensure-InnoSetup.ps1'
-      - 'Builds/Sign-Windows.ps1'
+      - 'scripts/Build-Installer.ps1'
+      - 'scripts/Ensure-InnoSetup.ps1'
+      - 'scripts/Sign-Windows.ps1'
       - '.github/workflows/build-client-release-arm64.yml'
   workflow_dispatch:
     inputs:
@@ -122,7 +122,7 @@ jobs:
         shell: pwsh
         run: |
           # arm64 包带的是 win64 那份 OpenSC MSI（官方无 arm64 构建，靠 Win11 的 x64 仿真）
-          $msi = 'OpenSC\OpenSC-0.25.1_win64-Light.msi'
+          $msi = 'resources\OpenSC\OpenSC-0.25.1_win64-Light.msi'
           if (-not (Test-Path $msi)) { throw "缺少 $msi（应从 OpenSC 官方 Release 随仓库分发）" }
           Write-Host "$msi 就绪，安装包的 OpenSC 组件将使用它"
 
@@ -160,7 +160,7 @@ jobs:
         working-directory: desktop
         env:
           TPMSMART_VERSION: ${{ steps.naming.outputs.version }}
-        run: go run package.go -arch arm64 -out ../build/package/win-arm64
+        run: go run package.go -arch arm64 -out ../artifacts/package/win-arm64
 
       - name: Package (portable zip)
         id: pack
@@ -169,9 +169,9 @@ jobs:
           NAME: ${{ steps.naming.outputs.name }}
         run: |
           $name = $env:NAME
-          $buildDir = Join-Path $PWD 'build/package/win-arm64'
+          $buildDir = Join-Path $PWD 'artifacts/package/win-arm64'
           if (-not (Test-Path (Join-Path $buildDir 'SmartCardAPP.exe'))) {
-            throw 'pure Go package output not found: build/package/win-arm64'
+            throw 'pure Go package output not found: artifacts/package/win-arm64'
           }
 
           $stage = Join-Path 'staging' $name
@@ -188,8 +188,8 @@ jobs:
             "built_at=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC"
           ) | Set-Content -Path (Join-Path $stage 'BUILD_INFO.txt') -Encoding UTF8
 
-          New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
-          $zip = Join-Path $PWD "dist/$name-green.zip"
+          New-Item -ItemType Directory -Force -Path 'release' | Out-Null
+          $zip = Join-Path $PWD "release/$name-green.zip"
 
           $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
           if (Test-Path $sevenZip) {
@@ -221,14 +221,14 @@ jobs:
           TPMSMART_BUILDDIR: ${{ steps.pack.outputs.builddir }}
         run: |
           # 镜像自带 Inno Setup 6.6.1；没有的话脚本会给出升级/安装路径
-          $lines = & (Join-Path $PWD 'Builds/Ensure-InnoSetup.ps1')
+          $lines = & (Join-Path $PWD 'scripts/Ensure-InnoSetup.ps1')
           $iscc = $lines | Where-Object { $_ -match 'ISCC\.exe$' } | Select-Object -Last 1
           if (-not $iscc -or -not (Test-Path $iscc)) { throw 'ISCC.exe not found' }
 
-          & (Join-Path $PWD 'Builds/Build-Installer.ps1') -Iscc $iscc -ImportDir 'Import\arm64'
+          & (Join-Path $PWD 'scripts/Build-Installer.ps1') -Iscc $iscc -ImportDir 'resources\Import\arm64'
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed ($LASTEXITCODE)" }
 
-          $setup = Get-ChildItem 'dist' -Filter '*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          $setup = Get-ChildItem 'release' -Filter '*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $setup) { throw 'installer executable was not produced' }
           Write-Host ("created {0} ({1:N1} MB)" -f $setup.Name, ($setup.Length / 1MB))
           "setup=$($setup.Name)" >> $env:GITHUB_OUTPUT
@@ -237,7 +237,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.pack.outputs.artifact }}
-          path: dist/*
+          path: release/*
           if-no-files-found: error
           retention-days: 7
 
@@ -251,7 +251,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ${{ needs.build.outputs.artifact }}
-          path: dist
+          path: release
 
       - name: Upload arm64 packages
         env:
@@ -283,7 +283,7 @@ jobs:
 
           # 文件名带 -winnt-arm64-，与其它架构的资产互不覆盖
           for attempt in 1 2 3; do
-            if gh release upload "$TAG" dist/* --repo "$REPO" --clobber; then
+            if gh release upload "$TAG" release/* --repo "$REPO" --clobber; then
               echo "已把 $PACKAGE 与 $SETUP 上传到 $TAG"
               exit 0
             fi

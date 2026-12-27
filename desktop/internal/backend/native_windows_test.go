@@ -4,10 +4,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -83,7 +85,7 @@ func TestSSHCatalogPayload(t *testing.T) {
 		t.Fatal(err, r)
 	}
 	it := r.Items[0]
-	if it.ID != "v:"+thumb || it.Registered || it.Kind != "ssh" || it.Fields["source"] != "virtual" || it.Fields["provider"] != "Virtual Smart Card / TPM" || it.Fields["fingerprint"] != thumb || !strings.HasPrefix(it.Fields["public_key"], "ecdsa-sha2-nistp256 ") || !strings.HasSuffix(it.Fields["public_key"], "tpmsmartcard:Demo:"+thumb[:16]) {
+	if it.ID != "v:"+thumb || it.Registered || it.Kind != "ssh" || it.Card != "lab" || it.Fields["card_name"] != "lab" || it.Fields["source"] != "virtual" || it.Fields["provider"] != "Virtual Smart Card / TPM" || it.Fields["fingerprint"] != thumb || !strings.HasPrefix(it.Fields["public_key"], "ecdsa-sha2-nistp256 ") || !strings.HasSuffix(it.Fields["public_key"], "tpmsmartcard:Demo:"+thumb[:16]) {
 		t.Fatal(it)
 	}
 	sshDir := filepath.Join(home, ".ssh")
@@ -201,7 +203,7 @@ func TestEnrollment(t *testing.T) {
 	}
 }
 func TestGoPreferences(t *testing.T) {
-	root := rootForTest(t)
+	root := filepath.Join(rootForTest(t), "resources")
 	dir := t.TempDir()
 	t.Setenv("APPDATA", dir)
 	t.Setenv("TPMSMART_LANG", "zh-TW")
@@ -245,7 +247,7 @@ func TestReaderAndCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert := &x509.Certificate{SerialNumber: big.NewInt(123), Subject: pkix.Name{CommonName: "UI Test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{"example.org"}, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature}
+	cert := &x509.Certificate{SerialNumber: big.NewInt(123), Subject: pkix.Name{CommonName: "UI Test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{"example.org"}, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, key.Public(), key)
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +262,7 @@ func TestReaderAndCertificate(t *testing.T) {
 		case "--reader 1 --list-pins":
 			return "PIN [UserPIN]\n Flags : initialized\n Length : min_len:4\n", nil
 		case "--reader 1 --list-keys":
-			return "Private EC Key [lab]\n  ID : 0a\n  ModLength : 256\nPrivate RSA Key [empty]\n ID : 03\n", nil
+			return "Private EC Key [lab]\n  ID : 0a\n  ModLength : 256\n  Usage : [0x06], decrypt, sign\nPrivate RSA Key [empty]\n ID : 03\n", nil
 		case "--reader 1 --read-certificate 0a":
 			return raw, nil
 		case "--reader 1 --read-certificate 03":
@@ -277,6 +279,11 @@ func TestReaderAndCertificate(t *testing.T) {
 	digest := sha256.Sum256(der)
 	if it.Kind != "cert" || it.Name != "UI Test" || !strings.Contains(f["subject_alt_names"], "example.org") || !strings.Contains(f["extensions"], "example.org") || !strings.HasPrefix(f["public_key"], "-----BEGIN PUBLIC KEY-----\n") || f["fingerprint_sha256"] != fmt.Sprintf("% X", digest[:]) {
 		t.Fatal("证书字段不完整")
+	}
+	if f["cert_sig_alg"] != "ECDSAwithSHA256" || f["cert_digest_alg"] != "SHA-256" || f["cert_pub_alg"] != "ECDSA" || f["cert_pub_bits"] != "256" ||
+		f["key_usage_codes"] != "digital_signature,key_encipherment" || f["ext_key_usage_codes"] != "server_auth,client_auth" ||
+		f["key_usage_raw"] != "[0x06], decrypt, sign" || !strings.Contains(f["key_usages"], "Key Encipherment") || !strings.Contains(f["sub_usages"], "Server Authentication") {
+		t.Fatalf("证书算法或用途字段不完整: %v", f)
 	}
 	c := Client{items: r.Items}
 	p := Values{"id": it.ID, "card": "other", "path": filepath.Join(t.TempDir(), "test.crt")}
@@ -298,5 +305,43 @@ func TestReaderAndCertificate(t *testing.T) {
 	saved, err := os.ReadFile(p["path"])
 	if err != nil || string(saved) != raw {
 		t.Fatal("导出不一致")
+	}
+}
+func TestCertificateRSASignatureFields(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: "RSA Test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign | x509.KeyUsageCRLSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}, UnknownExtKeyUsage: []asn1.ObjectIdentifier{{1, 2, 3, 4}}}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	it := Item{ID: "rsa", Kind: "key", Fields: Values{"key_usage_raw": "[0x06], decrypt, sign"}}
+	if err = certificateFields(&it, raw); err != nil {
+		t.Fatal(err)
+	}
+	f := it.Fields
+	if f["cert_sig_alg"] != "SHA256withRSA" || f["cert_digest_alg"] != "SHA-256" || f["cert_pub_alg"] != "RSA" || f["cert_pub_bits"] != "1024" {
+		t.Fatalf("RSA 证书算法字段异常: %v", f)
+	}
+	if f["key_usage_codes"] != "digital_signature,cert_sign,crl_sign" || f["ext_key_usage_codes"] != "code_signing,oid:1.2.3.4" {
+		t.Fatalf("RSA 证书用途码异常: %v", f)
+	}
+	if f["key_usage_raw"] != "[0x06], decrypt, sign" {
+		t.Fatalf("原始 OpenSC 用途未保留: %v", f)
+	}
+}
+func TestCertificateAlgorithmNames(t *testing.T) {
+	if signatureAlgorithmName(x509.SHA1WithRSA) != "SHA1withRSA" || digestAlgorithmName(x509.SHA1WithRSA) != "SHA-1" {
+		t.Fatal("SHA1withRSA 映射异常")
+	}
+	if signatureAlgorithmName(x509.ECDSAWithSHA384) != "ECDSAwithSHA384" || digestAlgorithmName(x509.ECDSAWithSHA384) != "SHA-384" {
+		t.Fatal("ECDSAwithSHA384 映射异常")
+	}
+	if signatureAlgorithmName(x509.SHA512WithRSAPSS) != "SHA512withRSA-PSS" || digestAlgorithmName(x509.SHA512WithRSAPSS) != "SHA-512" {
+		t.Fatal("RSA-PSS 映射异常")
 	}
 }

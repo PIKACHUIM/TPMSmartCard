@@ -4,7 +4,7 @@ layout: home
 hero:
   name: TPM 虚拟智能卡管理器
   text: 用 TPM 打造一张私钥永不导出的智能卡
-  tagline: Windows 桌面工具 · 建卡 / 证书 / 密钥 / 备份还原全流程图形化，替代 YubiKey、ePass 等物理卡的 PIV 需求
+  tagline: Windows 桌面工具 · 卡片 / 证书 / FIDO2 / SSH2 / 备份还原全流程图形化，替代 YubiKey、ePass 等物理卡的 PIV 需求
   image:
     src: /images/tpm-smartcard-manager.png
     alt: TPM 虚拟智能卡管理器主界面
@@ -25,13 +25,13 @@ features:
     details: 卡上私钥在 TPM 内部生成与使用，始终不以明文导出；签名与解密在硬件内完成，强度接近物理智能卡。
   - icon: 🧩
     title: 一条龙管理
-    details: 创建 / 删除卡片、修改与重置 PIN、导入导出证书、本地生成密钥与 CSR，全部在同一个界面完成。
+    details: 创建 / 删除卡片、修改与重置 PIN、查看证书详情与用途、创建 CSR 与导入 PFX / P7B、本地生成密钥与云端下发，全部在同一个界面完成。
   - icon: 💾
     title: 整卡备份与还原
     details: 把五部分卡片数据打包成 .tsb，重装系统后在同一颗 TPM 上还原，并给出设备 / 读卡器 / DPAPI 三层判定结论。
   - icon: 🔑
-    title: SSH2 登录
-    details: 配合随包分发的 WinCryptSSHAgent，用卡上私钥登录远程服务器，代替磁盘上的私钥文件。
+    title: SSH2 与 FIDO2
+    details: 内置 SSH 代理（OpenSSH 命名管道，x64 包另附可选 SSHCardAgent.exe）用卡上私钥登录远程服务器；支持 FIDO2 通行密钥的凭据管理、Windows 原生 PIN 认证、驱动检测与注册窗口，FIDO 服务可开机自启。
   - icon: 🌐
     title: 11 种界面语言
     details: 简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Italiano / Português / Русский / Español。

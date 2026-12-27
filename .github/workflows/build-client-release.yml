@@ -131,11 +131,11 @@ jobs:
           MSI_URL: 'https://github.com/OpenSC/OpenSC/releases/download/0.25.1/OpenSC-0.25.1_win64-Light.msi'
           MSI_SHA256: '3FD9CABDF54AD1D757E49D5B33CC5834A2186D8E67B0F4DCBD5882E02D6A3EB0'
         run: |
-          # 纯 Go 包会复制整个 OpenSC\ 目录，安装包也把它作为依赖一起分发，
-          # 因此这个 MSI 必须存在于 OpenSC\ 目录。
+          # 纯 Go 包会复制整个 resources/OpenSC/ 目录，安装包也把它作为依赖一起分发，
+          # 因此这个 MSI 必须存在于 resources/OpenSC/ 目录。
           # 仓库里可能没有它（例如被全局 gitignore 的 *.msi 规则挡住而没提交），
           # 缺失时从 OpenSC 官方 Release 下载同一份文件并校验 SHA256。
-          $target = Join-Path 'OpenSC' $env:MSI_NAME
+          $target = Join-Path 'resources/OpenSC' $env:MSI_NAME
           if (Test-Path $target) {
             $hash = (Get-FileHash $target -Algorithm SHA256).Hash
             if ($hash -eq $env:MSI_SHA256) {
@@ -146,7 +146,7 @@ jobs:
             exit 0
           }
 
-          New-Item -ItemType Directory -Force -Path 'OpenSC' | Out-Null
+          New-Item -ItemType Directory -Force -Path 'resources/OpenSC' | Out-Null
           Write-Host "not found in repo, downloading $env:MSI_URL"
           Invoke-WebRequest -Uri $env:MSI_URL -OutFile $target -UseBasicParsing -TimeoutSec 300
 
@@ -196,7 +196,7 @@ jobs:
       - name: Setup Certum SimplySign
         if: env.TPMSMART_SIGN_ENABLED == '1'
         shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File Builds/Sign-SetupCertum.ps1 -Install -ConfigureRegistry
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/Sign-SetupCertum.ps1 -Install -ConfigureRegistry
 
       # 2) 用 TOTP 自动登录，直到云证书挂进证书库（弹窗式登录偶发失败，重试 3 次）
       - name: Authenticate Certum
@@ -204,7 +204,7 @@ jobs:
         shell: pwsh
         run: |
           for ($attempt = 1; $attempt -le 3; $attempt++) {
-            pwsh -NoProfile -ExecutionPolicy Bypass -File Builds/Sign-SetupCertum.ps1 -Connect -Verify
+            pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/Sign-SetupCertum.ps1 -Connect -Verify
             if ($LASTEXITCODE -eq 0) { exit 0 }
             Write-Host "Certum 认证第 $attempt 次失败，10 秒后重试"
             Start-Sleep -Seconds 10
@@ -215,19 +215,19 @@ jobs:
         working-directory: desktop
         env:
           TPMSMART_VERSION: ${{ steps.naming.outputs.version }}
-        run: go run package.go -arch amd64 -out ../build/package/win-x64
+        run: go run package.go -arch amd64 -out ../artifacts/package/win-x64
 
       - name: Sign Go package
         if: env.TPMSMART_SIGN_ENABLED == '1'
         shell: pwsh
         run: |
-          $buildDir = Join-Path $PWD 'build/package/win-x64'
+          $buildDir = Join-Path $PWD 'artifacts/package/win-x64'
           $targets = @(Join-Path $buildDir 'SmartCardAPP.exe')
           foreach ($rel in @('resources/SSHCardAgent.exe', 'resources/Import/TPMImport.exe')) {
             $p = Join-Path $buildDir $rel
             if (Test-Path $p) { $targets += $p }
           }
-          & (Join-Path $PWD 'Builds/Sign-Windows.ps1') -Path ($targets -join ';')
+          & (Join-Path $PWD 'scripts/Sign-Windows.ps1') -Path ($targets -join ';')
           if ($LASTEXITCODE -ne 0) { throw "signing Go package failed ($LASTEXITCODE)" }
 
       - name: Package (portable zip)
@@ -237,9 +237,9 @@ jobs:
           NAME: ${{ steps.naming.outputs.name }}
         run: |
           $name = $env:NAME
-          $buildDir = Join-Path $PWD 'build/package/win-x64'
+          $buildDir = Join-Path $PWD 'artifacts/package/win-x64'
           if (-not (Test-Path (Join-Path $buildDir 'SmartCardAPP.exe'))) {
-            throw 'pure Go package output not found: build/package/win-x64'
+            throw 'pure Go package output not found: artifacts/package/win-x64'
           }
 
           $stage = Join-Path 'staging' $name
@@ -254,9 +254,9 @@ jobs:
             "built_at=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC"
           ) | Set-Content -Path (Join-Path $stage 'BUILD_INFO.txt') -Encoding UTF8
 
-          New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
+          New-Item -ItemType Directory -Force -Path 'release' | Out-Null
           # absolute path: 7-Zip runs with the staging directory as working directory
-          $zip = Join-Path $PWD "dist/$name-green.zip"
+          $zip = Join-Path $PWD "release/$name-green.zip"
 
           $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
           if (Test-Path $sevenZip) {
@@ -327,12 +327,12 @@ jobs:
           if (-not $iscc) { throw 'ISCC.exe not found' }
           Write-Host "using $iscc (language level $level)"
 
-          # 交给 Builds\Build-Installer.ps1 编译：解析 signtool 与 Certum 云证书、
+          # 交给 scripts\Build-Installer.ps1 编译：解析 signtool 与 Certum 云证书、
           # 给 Import 组件先行签名、再通过 ISCC /S 注入签名工具（安装包 + 卸载器签名）
-          & (Join-Path $PWD 'Builds/Build-Installer.ps1') -Iscc $iscc
+          & (Join-Path $PWD 'scripts/Build-Installer.ps1') -Iscc $iscc
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed ($LASTEXITCODE)" }
 
-          $setup = Get-ChildItem 'dist' -Filter '*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          $setup = Get-ChildItem 'release' -Filter '*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $setup) { throw 'installer executable was not produced' }
           Write-Host ("created {0} ({1:N1} MB)" -f $setup.Name, ($setup.Length / 1MB))
           "setup=$($setup.Name)" >> $env:GITHUB_OUTPUT
@@ -348,7 +348,7 @@ jobs:
           $expected = ($env:CERTUM_CERTIFICATE_SHA1 -replace '[^0-9a-fA-F]', '').ToUpperInvariant()
           $targets = @(Get-ChildItem -Path (Join-Path 'staging' $env:NAME) -Filter '*.exe' -File -ErrorAction SilentlyContinue)
           $targets += @(Get-Item (Join-Path 'staging' "$env:NAME/resources/SSHCardAgent.exe") -ErrorAction SilentlyContinue)
-          $targets += @(Get-ChildItem -Path 'dist' -Filter '*-setup.exe' -File -ErrorAction SilentlyContinue)
+          $targets += @(Get-ChildItem -Path 'release' -Filter '*-setup.exe' -File -ErrorAction SilentlyContinue)
           if (-not $targets.Count) { throw 'no signed artifacts found to verify' }
 
           $bad = @()
@@ -368,7 +368,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.pack.outputs.artifact }}
-          path: dist/*
+          path: release/*
           if-no-files-found: error
           retention-days: 7
 
@@ -384,7 +384,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ${{ needs.build.outputs.artifact }}
-          path: dist
+          path: release
 
       - name: Publish beta release
         if: needs.prepare.outputs.channel == 'beta'
@@ -428,7 +428,7 @@ jobs:
           fi
 
           # 资产名固定，--clobber 直接替换上一版
-          gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+          gh release upload "$TAG" release/* --repo "$REPO" --clobber
 
       - name: Publish release
         if: needs.prepare.outputs.channel == 'release'
@@ -458,7 +458,7 @@ jobs:
             draft_flag="--draft"
           fi
 
-          gh release create "$TAG" dist/* \
+          gh release create "$TAG" release/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "v${VERSION} Release" \
             --target "$GITHUB_SHA" \

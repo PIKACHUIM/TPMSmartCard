@@ -28,6 +28,9 @@ func fidoPasskey(row fidoCredentialRow) Item {
 		"msg_fido_cred_id":      row.CredentialID,
 		"msg_fido_cred_uuid":    row.UUID,
 		"msg_fido_cred_card":    row.Card,
+		"fido_card_key":         row.CardKey,
+		"fido_card_guid":        row.CardGUID,
+		"fido_card_serial":      row.CardSerial,
 	}
 	name := row.RPID
 	if name == "" {
@@ -57,6 +60,10 @@ func (c *Client) fidoService() *fidoService {
 	return c.fidoSvc
 }
 
+func fidoAutoStartEnabled(settings fidoStoreSettings) bool {
+	return settings.Enabled || settings.Autostart
+}
+
 // fidoStart 实现 start 的 FIDO 分支：只在首次启动时尝试拉起服务。
 func (c *Client) fidoStart() Result {
 	if c.fidoStarted {
@@ -66,7 +73,7 @@ func (c *Client) fidoStart() Result {
 	svc := c.fidoService()
 	svc.setLabels(c.labels)
 	warnings := []string{}
-	if svc.settings().Enabled {
+	if fidoAutoStartEnabled(svc.settings()) {
 		ok, text := svc.start(false)
 		if !ok {
 			warnings = append(warnings, text)
@@ -114,10 +121,51 @@ func (c *Client) fidoInvalidate() Result {
 	return Result{}
 }
 
+func fidoClearResultMessage(labels Values, count int) string {
+	if label := strings.TrimSpace(labels["msg_fido_clear_ok"]); label != "" && strings.Contains(label, "%") {
+		return fmt.Sprintf(label, count)
+	}
+	return fmt.Sprintf("FIDO2: %d", count)
+}
+
+func (c *Client) fidoCardClearTarget(p Values) (name, serial string) {
+	name = strings.TrimSpace(p["card_name"])
+	serial = strings.TrimSpace(p["uuid"])
+	if card := c.cardFor(p); card.ID != "" {
+		if name == "" {
+			name = card.Name
+		}
+		if serial == "" {
+			serial = card.Fields["card_uuid"]
+		}
+	}
+	if name == "" {
+		name = strings.TrimSpace(p["card"])
+	}
+	return name, serial
+}
+
 // fidoDeleteOrClear 处理 FIDO 凭据的 deleteItem / clear（不再回退 Python）。
+// clear 同时支持：
+//   - 旧式按选中的 fido 凭据 ID 清空所属卡片；
+//   - scope=card：按当前卡片的名称 / 序列号 / GUID 找到凭据库后清空（卡片管理入口）。
 func (c *Client) fidoDeleteOrClear(method string, p Values) Result {
 	if p["confirmed"] != "1" {
 		return Result{Error: c.labels["msg_error_ut"]}
+	}
+	svc := c.fidoService()
+	svc.setLabels(c.labels)
+	if method == "clear" && p["scope"] == "card" {
+		name, serial := c.fidoCardClearTarget(p)
+		cardKey := fidoFindCardKey(name, serial, p["guid"])
+		if cardKey == "" {
+			return Result{Message: fidoClearResultMessage(c.labels, 0)}
+		}
+		count, err := svc.clearCredentials(cardKey)
+		if err != nil {
+			return Result{Error: err.Error()}
+		}
+		return Result{Message: fidoClearResultMessage(c.labels, count)}
 	}
 	if !strings.HasPrefix(p["id"], "fido:") {
 		return Result{Error: c.labels["msg_fido_need_select"]}
@@ -135,14 +183,12 @@ func (c *Client) fidoDeleteOrClear(method string, p Values) Result {
 	if !found {
 		return Result{Error: c.labels["msg_fido_need_select"]}
 	}
-	svc := c.fidoService()
-	svc.setLabels(c.labels)
 	if method == "clear" {
 		count, err := svc.clearCredentials(row.CardKey)
 		if err != nil {
 			return Result{Error: err.Error()}
 		}
-		return Result{Message: fmt.Sprintf("FIDO2: %d", count)}
+		return Result{Message: fidoClearResultMessage(c.labels, count)}
 	}
 	ok, err := svc.deleteCredential(row.CardKey, row.UUID)
 	if err != nil {
