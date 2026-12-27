@@ -17,7 +17,9 @@
 ;        Default.isl；Inno 按系统 UI 语言自动选择，中文系统直接显示中文向导。
 ;
 ;  权限：PrivilegesRequired=admin —— 安装包必须由管理员运行（写入 Program Files、
-;        静默安装 OpenSC 的 MSI、创建开机自启服务都需要），双击时由 Windows 直接弹出 UAC 提权。
+;        静默安装 OpenSC 的 MSI、创建开机自启服务都需要）。Inno Setup 7 的 SetupLdr
+;        模板自带 asInvoker 清单，scripts\Build-Installer.ps1 会在编译后原位改写
+;        setup.exe 的 RT_MANIFEST 为 requireAdministrator，双击时由 Windows 弹出 UAC 提权。
 ;        主程序 SmartCardAPP.exe 为 requireAdministrator 清单，正常启动时由 Windows 请求管理员权限；
 ;        开机自启通过 Windows 服务（TPMSmartCardAutoStart）在登录会话中以管理员令牌启动 GUI，
 ;        不经过外壳提权，因此不会弹出 UAC。
@@ -173,6 +175,8 @@ DisableWelcomePage=yes
 ; 默认安装类型 = Full：Inno 取 [Types] 第一个条目作为默认类型（Full 在首位），
 ; 安装 OpenSC / 写入 Program Files 都需要管理员
 PrivilegesRequired=admin
+; 禁止命令行 /ALLUSERS、/CURRENTUSER 或向导覆盖提权方式（保持空白）
+PrivilegesRequiredOverridesAllowed=
 ; 纯 Go 桌面程序使用 nsgo 原生界面与 Win10+ API
 MinVersion=10.0.15063
 ; 已取消 x86（32 位）安装包，仅保留 x64 与 arm64 架构设置

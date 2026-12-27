@@ -116,12 +116,14 @@ if (-not $isccPath) {
     Write-SignLog '找不到 ISCC.exe（Inno Setup 命令行编译器）。' 'ERROR'
     exit 1
 }
-$issPath = if (Test-Path -LiteralPath $IssFile) { (Resolve-Path -LiteralPath $IssFile).Path }
-           else { Join-Path $repoRoot $IssFile }
+$issPath = if ([IO.Path]::IsPathRooted($IssFile)) { $IssFile }
+           elseif (Test-Path -LiteralPath (Join-Path $repoRoot $IssFile)) { Join-Path $repoRoot $IssFile }
+           else { $IssFile }
 if (-not (Test-Path -LiteralPath $issPath)) {
     Write-SignLog "找不到安装包脚本：$IssFile" 'ERROR'
     exit 1
 }
+$issPath = (Resolve-Path -LiteralPath $issPath).Path
 
 $required = Test-SignEnvFlag 'TPMSMART_SIGN_REQUIRED'
 $signToolName = 'certum'
@@ -201,6 +203,10 @@ $previous = @{
     TPMSMART_SIGN_REQUIRED = $env:TPMSMART_SIGN_REQUIRED
     TPMSMART_IMPORTDIR     = $env:TPMSMART_IMPORTDIR
 }
+$distDir = if ([IO.Path]::IsPathRooted($SetupDir)) { $SetupDir } else { Join-Path $repoRoot $SetupDir }
+$setupBefore = @{}
+Get-ChildItem -LiteralPath $distDir -Filter '*-setup.exe' -File -ErrorAction SilentlyContinue |
+    ForEach-Object { $setupBefore[$_.FullName] = $_.LastWriteTimeUtc.Ticks }
 try {
     if ($signToolDefinition) {
         $env:TPMSMART_SIGNTOOL = $signToolName
@@ -236,17 +242,58 @@ if ($code -ne 0) {
     exit $code
 }
 
-# 汇报产物与签名校验结果
-$distDir = if ([IO.Path]::IsPathRooted($SetupDir)) { $SetupDir } else { Join-Path $repoRoot $SetupDir }
-$setup = Get-ChildItem -LiteralPath $distDir -Filter '*-setup.exe' -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($setup) {
-    $state = Get-SignatureState -File $setup.FullName
-    if ($state.Signer) {
-        Write-SignLog ("安装包：{0}（{1:N1} MB）· 签名者：{2} · 状态：{3}" -f `
-                $setup.Name, ($setup.Length / 1MB), $state.Signer.Subject, $state.Status) 'OK'
-    } else {
-        Write-SignLog ("安装包：{0}（{1:N1} MB）· 未签名" -f $setup.Name, ($setup.Length / 1MB)) 'WARN'
+# 定位本次编译生成的安装包（只认可被 ISCC 刷新的文件，避免误改旧产物）
+$builtSetups = @(Get-ChildItem -LiteralPath $distDir -Filter '*-setup.exe' -File -ErrorAction SilentlyContinue |
+        Where-Object { -not $setupBefore.ContainsKey($_.FullName) -or $setupBefore[$_.FullName] -ne $_.LastWriteTimeUtc.Ticks } |
+        Sort-Object LastWriteTimeUtc -Descending)
+if (-not $builtSetups.Count) {
+    Write-SignLog 'ISCC 已结束，但没有找到本次新生成的 *-setup.exe。' 'ERROR'
+    exit 1
+}
+$setup = $builtSetups[0]
+
+# Inno Setup 7 的 SetupLdr 模板自带 asInvoker 清单，即使 PrivilegesRequired=admin 也不会
+# 把外层 setup.exe 写成 requireAdministrator；这里原位改写 RT_MANIFEST，使双击即请求管理员。
+$patchScript = Join-Path $PSScriptRoot 'Patch-SetupManifest.ps1'
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $patchScript -Path $setup.FullName -Level requireAdministrator
+if ($LASTEXITCODE -ne 0) {
+    Write-SignLog "改写安装包 manifest 失败（退出码 $LASTEXITCODE）。" 'ERROR'
+    exit 1
+}
+if (-not $Quiet) { Write-SignLog '已将安装包 manifest 设为 requireAdministrator。' 'OK' }
+
+# 启用签名时 ISCC 已在编译阶段签过 setup.exe，但上面原位改写 manifest 会使该签名失效，
+# 必须重新签名（卸载器不受影响，无需重签）。
+if ($signToolDefinition) {
+    $reSignScript = Join-Path $PSScriptRoot 'Sign-Windows.ps1'
+    $reSignArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $reSignScript,
+        '-Path', $setup.FullName, '-Thumbprint', $cert.Thumbprint, '-Force')
+    if ($Quiet) { $reSignArgs += '-Quiet' }
+    $prevRequired = $env:TPMSMART_SIGN_REQUIRED
+    try {
+        $env:TPMSMART_SIGN_REQUIRED = '1'
+        & powershell.exe @reSignArgs
+        $reSignCode = $LASTEXITCODE
+    } finally {
+        $env:TPMSMART_SIGN_REQUIRED = $prevRequired
     }
+    if ($reSignCode -ne 0) {
+        Write-SignLog '改写 manifest 后重新签名安装包失败。' 'ERROR'
+        exit 1
+    }
+}
+
+# 汇报产物与签名校验结果
+$setup = Get-Item -LiteralPath $setup.FullName
+$state = Get-SignatureState -File $setup.FullName
+if ($state.Signer) {
+    Write-SignLog ("安装包：{0}（{1:N1} MB）· 签名者：{2} · 状态：{3}" -f `
+            $setup.Name, ($setup.Length / 1MB), $state.Signer.Subject, $state.Status) 'OK'
+    if ($state.Status -ne 'Valid') {
+        Write-SignLog '安装包签名状态无效！' 'ERROR'
+        exit 1
+    }
+} else {
+    Write-SignLog ("安装包：{0}（{1:N1} MB）· 未签名" -f $setup.Name, ($setup.Length / 1MB)) 'WARN'
 }
 exit 0
